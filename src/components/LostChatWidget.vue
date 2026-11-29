@@ -25,6 +25,20 @@ const panelTitle = computed(() => {
 
 const canSend = computed(() => chat.view !== 'threads')
 
+const threadUnreadTotal = computed(() =>
+  chat.threads.reduce((sum, thread) => sum + Number(thread.unread || 0), 0)
+)
+
+const privateUnreadTotal = computed(() =>
+  chat.conversations.reduce((sum, item) => sum + Number(item.unread || 0), 0)
+)
+
+const emptyStateText = computed(() => {
+  if (chat.view === 'item') return '还没有消息，来说第一句吧'
+  if (chat.view === 'private' && !chat.activeConversationId) return '请选择上方的一个私聊会话'
+  return '还没有消息，发个消息打个招呼吧'
+})
+
 function isMine(message) {
   return String(message.senderId) === String(auth.id)
 }
@@ -35,6 +49,25 @@ function initial(name) {
 
 function shortTime(value) {
   return value ? value.slice(11, 16) : ''
+}
+
+function unreadText(count) {
+  return count > 99 ? '99+' : String(count)
+}
+
+/** 私聊里自己的消息显示对方是否已读；发送中/失败优先展示。 */
+function readState(message) {
+  if (message.pending === 'sending') return '发送中…'
+  if (message.pending === 'failed') return '发送失败，点击重试'
+  if (chat.view !== 'private' || !message.seq) return ''
+  const peerSeq = Number(chat.peerReadSeq[message.conversationId] || 0)
+  return peerSeq >= Number(message.seq) ? '已读' : '未读'
+}
+
+function handleStateClick(message) {
+  if (message.pending === 'failed') {
+    chat.retryMessage(message)
+  }
 }
 
 async function scrollToBottom() {
@@ -86,6 +119,7 @@ watch(
     @click="chat.openPanel()"
   >
     <el-icon><ChatDotRound /></el-icon>
+    <span v-if="chat.totalUnread" class="lc-badge">{{ unreadText(chat.totalUnread) }}</span>
   </button>
 
   <!-- 聊天浮窗 -->
@@ -109,6 +143,28 @@ watch(
       <el-button text circle :icon="Close" aria-label="关闭聊天" @click="chat.closePanel()" />
     </header>
 
+    <!-- 列表切换：物品交流 / 私聊 -->
+    <div class="lc-tabs">
+      <button
+        type="button"
+        class="lc-tab"
+        :class="{ 'is-active': chat.view !== 'private' }"
+        @click="chat.backToThreads()"
+      >
+        物品交流
+        <span v-if="threadUnreadTotal" class="lc-unread">{{ unreadText(threadUnreadTotal) }}</span>
+      </button>
+      <button
+        type="button"
+        class="lc-tab"
+        :class="{ 'is-active': chat.view === 'private' }"
+        @click="chat.openPrivateList()"
+      >
+        私聊
+        <span v-if="privateUnreadTotal" class="lc-unread">{{ unreadText(privateUnreadTotal) }}</span>
+      </button>
+    </div>
+
     <!-- 有消息的失物信息列表 -->
     <div v-if="chat.view === 'threads'" class="lc-thread-list">
       <button
@@ -120,7 +176,10 @@ watch(
       >
         <div class="lc-thread-top">
           <span class="lc-thread-title">{{ thread.itemTitle }}</span>
-          <span class="lc-thread-time">{{ shortTime(thread.lastMessageAt) }}</span>
+          <span class="lc-thread-side">
+            <span class="lc-thread-time">{{ shortTime(thread.lastMessageAt) }}</span>
+            <span v-if="thread.unread" class="lc-unread">{{ unreadText(thread.unread) }}</span>
+          </span>
         </div>
         <span class="lc-thread-last">{{ thread.lastContent }}</span>
       </button>
@@ -140,7 +199,10 @@ watch(
           :class="{ 'is-active': String(item.conversationId) === String(chat.activeConversationId) }"
           @click="chat.selectConversation(item.conversationId)"
         >
-          <span class="lc-conversation-name">{{ item.peerName }}</span>
+          <span class="lc-conversation-top">
+            <span class="lc-conversation-name">{{ item.peerName }}</span>
+            <span v-if="item.unread" class="lc-unread">{{ unreadText(item.unread) }}</span>
+          </span>
           <span class="lc-conversation-last">{{ item.lastContent || '暂无消息' }}</span>
         </button>
         <span v-if="!chat.conversations.length" class="lc-conversation-empty">
@@ -170,13 +232,21 @@ watch(
                 </button>
                 <span v-else class="lc-sender is-mine">我</span>
                 <span class="lc-time">{{ shortTime(message.createdAt) }}</span>
+                <span
+                  v-if="isMine(message) && readState(message)"
+                  class="lc-read"
+                  :class="{ 'is-failed': message.pending === 'failed' }"
+                  @click="handleStateClick(message)"
+                >
+                  {{ readState(message) }}
+                </span>
               </div>
               <p class="lc-bubble">{{ message.content }}</p>
             </div>
           </div>
         </template>
         <p v-else class="lc-empty">
-          {{ chat.view === 'item' ? '还没有消息，来说第一句吧' : '还没有消息，发个消息打个招呼吧' }}
+          {{ emptyStateText }}
         </p>
       </div>
 
@@ -222,6 +292,38 @@ watch(
   box-shadow: 0 14px 28px rgba(37, 99, 235, 0.45);
 }
 
+.lc-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px #ffffff;
+}
+
+.lc-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
 .lc-panel {
   position: fixed;
   right: 24px;
@@ -252,6 +354,35 @@ watch(
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.lc-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.lc-tab {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lc-tab.is-active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #2563eb;
+  font-weight: 600;
 }
 
 .lc-heading {
@@ -339,6 +470,13 @@ watch(
   font-size: 12px;
 }
 
+.lc-thread-side {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
 .lc-thread-last {
   overflow: hidden;
   color: #64748b;
@@ -379,6 +517,24 @@ watch(
   color: #0f172a;
   font-size: 13px;
   font-weight: 600;
+}
+
+.lc-conversation-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.lc-read {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.lc-read.is-failed {
+  color: #ef4444;
+  cursor: pointer;
 }
 
 .lc-conversation-last {

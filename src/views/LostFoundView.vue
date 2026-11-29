@@ -72,7 +72,11 @@ watch([activeTab, categoryCode, place], () => {
   fetchList()
 })
 
-onMounted(fetchList)
+onMounted(() => {
+  fetchList()
+  // 进入失物招领页先取一次未读，右下角悬浮入口角标才有初始值
+  chat.loadUnread()
+})
 
 async function fetchList() {
   loading.value = true
