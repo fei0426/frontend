@@ -1,5 +1,6 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Delete, Edit, Plus, Search, Upload } from '@element-plus/icons-vue'
@@ -197,7 +198,7 @@ async function remove(row) {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">知识库管理</h2>
@@ -361,7 +362,7 @@ async function remove(row) {
         <p class="detail-content">{{ current.content }}</p>
       </template>
     </el-drawer>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

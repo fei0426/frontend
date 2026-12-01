@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 
 import { notices, markAllRead as markAllNoticesRead } from '../mock/notices'
@@ -27,7 +28,7 @@ function markAllRead() {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">通知公告</h2>
@@ -80,7 +81,7 @@ function markAllRead() {
         </template>
       </template>
     </el-drawer>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

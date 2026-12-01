@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 
@@ -86,7 +87,7 @@ function actionLabel(action) {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">待办审批</h2>
@@ -151,7 +152,7 @@ function actionLabel(action) {
         </div>
       </template>
     </el-drawer>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

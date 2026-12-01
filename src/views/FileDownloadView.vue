@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { listFiles, downloadRange } from '../api/file'
+import PageContainer from '../components/PageContainer.vue'
 
 const DOWNLOAD_CHUNK = 2 * 1024 * 1024 // 每段 2MB
 
@@ -137,17 +138,17 @@ function removeTask(task) {
 </script>
 
 <template>
-  <div>
-    <div class="page-head">
-      <div>
-        <h2 class="page-title">文件下载</h2>
-        <p class="page-desc">Range 分块下载、暂停后继续、多文件并发。</p>
-      </div>
-      <div>
-        <el-button :loading="loading" @click="load">刷新列表</el-button>
-        <el-button type="primary" @click="startAll">批量下载全部</el-button>
-      </div>
-    </div>
+  <PageContainer
+    title="文件下载"
+    subtitle="Range 分块下载、暂停后继续、多文件并发。"
+    :loading="loading"
+    skeleton="table"
+    :skeleton-rows="5"
+  >
+    <template #actions>
+      <el-button :loading="loading" @click="load">刷新列表</el-button>
+      <el-button type="primary" @click="startAll">批量下载全部</el-button>
+    </template>
 
     <div class="panel" style="margin-bottom: 16px">
       <el-table :data="files" v-loading="loading" empty-text="暂无文件">
@@ -198,5 +199,5 @@ function removeTask(task) {
         </el-table-column>
       </el-table>
     </div>
-  </div>
+  </PageContainer>
 </template>

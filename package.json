@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:perf": "node scripts/perf-check.mjs",
+    "build:check": "vite build && node scripts/perf-check.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",

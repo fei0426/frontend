@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Search } from '@element-plus/icons-vue'
 
@@ -50,7 +51,7 @@ function handleRenew(row) {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">图书馆</h2>
@@ -96,7 +97,7 @@ function handleRenew(row) {
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane label="当前借阅" name="loans">
+        <el-tab-pane label="当前借阅" name="loans" lazy>
           <el-table :data="loans" border>
             <el-table-column prop="title" label="书名" min-width="200" />
             <el-table-column prop="borrowAt" label="借出日期" width="130" />
@@ -130,7 +131,7 @@ function handleRenew(row) {
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane label="借阅历史" name="history">
+        <el-tab-pane label="借阅历史" name="history" lazy>
           <el-table :data="history" border>
             <el-table-column prop="id" label="借阅编号" width="160" />
             <el-table-column prop="title" label="书名" min-width="200" />
@@ -140,7 +141,7 @@ function handleRenew(row) {
         </el-tab-pane>
       </el-tabs>
     </div>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

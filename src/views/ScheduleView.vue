@@ -1,6 +1,18 @@
 <script setup>
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { Search } from '@element-plus/icons-vue'
+
+// 「教室查询」是隐藏的惰性 Tab，里面的 date-picker（含 dayjs）/ select 不在首屏，
+// 改为按需加载，避免它们进入首屏关键路径；样式随组件一起按需加载。
+const RoomDatePicker = defineAsyncComponent(async () => {
+  await import('element-plus/es/components/date-picker/style/css')
+  return (await import('element-plus/es/components/date-picker/index')).ElDatePicker
+})
+const RoomSelect = defineAsyncComponent(async () => {
+  await import('element-plus/es/components/select/style/css')
+  return (await import('element-plus/es/components/select/index')).ElSelect
+})
 
 const activeTab = ref('today')
 
@@ -70,7 +82,7 @@ function searchRoom() {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">日程课表</h2>
@@ -96,7 +108,7 @@ function searchRoom() {
           </ul>
         </el-tab-pane>
 
-        <el-tab-pane label="周课表" name="week">
+        <el-tab-pane label="周课表" name="week" lazy>
           <el-table :data="timetable" border class="timetable">
             <el-table-column prop="period" label="节次" width="110" />
             <el-table-column
@@ -116,7 +128,7 @@ function searchRoom() {
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane label="考试安排" name="exam">
+        <el-tab-pane label="考试安排" name="exam" lazy>
           <el-table :data="exams" border>
             <el-table-column prop="name" label="科目" min-width="160" />
             <el-table-column prop="date" label="日期" width="130" />
@@ -126,27 +138,27 @@ function searchRoom() {
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane label="教室查询" name="room">
+        <el-tab-pane label="教室查询" name="room" lazy>
           <div class="toolbar">
             <el-input
               v-model="roomQuery.building"
               placeholder="教学楼，如：第一教学楼"
               style="width: 220px"
             />
-            <el-date-picker
+            <RoomDatePicker
               v-model="roomQuery.day"
               type="date"
               value-format="YYYY-MM-DD"
               placeholder="日期"
             />
-            <el-select v-model="roomQuery.period" style="width: 150px">
+            <RoomSelect v-model="roomQuery.period" style="width: 150px">
               <el-option
                 v-for="p in ['第 1-2 节', '第 3-4 节', '第 5-6 节', '第 7-8 节']"
                 :key="p"
                 :label="p"
                 :value="p"
               />
-            </el-select>
+            </RoomSelect>
             <el-button type="primary" :icon="Search" @click="searchRoom">查询</el-button>
           </div>
 
@@ -171,7 +183,7 @@ function searchRoom() {
         </el-tab-pane>
       </el-tabs>
     </div>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

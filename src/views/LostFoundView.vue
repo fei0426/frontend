@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import {
   Box,
   Briefcase,
@@ -27,6 +28,17 @@ import {
 import { useAuthStore } from '../stores/auth'
 import { useLostChatStore } from '../stores/lostChat'
 import LostChatWidget from '../components/LostChatWidget.vue'
+
+// 发布弹窗里的重组件按需加载：date-picker（含 dayjs）/ upload 只在弹窗里用，
+// 首屏不再为它们付出下载与解析成本；样式随组件一起按需加载。
+const PublishDatePicker = defineAsyncComponent(async () => {
+  await import('element-plus/es/components/date-picker/style/css')
+  return (await import('element-plus/es/components/date-picker/index')).ElDatePicker
+})
+const PublishUpload = defineAsyncComponent(async () => {
+  await import('element-plus/es/components/upload/style/css')
+  return (await import('element-plus/es/components/upload/index')).ElUpload
+})
 
 const auth = useAuthStore()
 const chat = useLostChatStore()
@@ -257,13 +269,22 @@ async function handleClaim(item) {
 
         <div v-else class="lf-grid">
           <article
-            v-for="item in items"
+            v-for="(item, index) in items"
             :key="item.id"
             class="lf-card"
             @click="openDetail(item)"
           >
             <div class="lf-cover" :class="'category-' + item.categoryCode">
-              <img v-if="item.images?.length" :src="item.images[0]" :alt="item.title" />
+              <img
+                v-if="item.images?.length"
+                :src="item.images[0]"
+                :alt="item.title"
+                width="400"
+                height="300"
+                :loading="index < 3 ? undefined : 'lazy'"
+                :decoding="index < 3 ? undefined : 'async'"
+                :fetchpriority="index < 3 ? 'high' : undefined"
+              />
               <el-icon v-else class="lf-cover-icon">
                 <component :is="categoryIcons[item.categoryCode] || Box" />
               </el-icon>
@@ -331,7 +352,7 @@ async function handleClaim(item) {
       width="620px"
       :close-on-click-modal="false"
     >
-      <el-form :model="form" label-position="top">
+      <el-form v-if="dialogVisible" :model="form" label-position="top">
         <el-form-item label="标题" required>
           <el-input v-model="form.title" maxlength="128" show-word-limit />
         </el-form-item>
@@ -347,7 +368,7 @@ async function handleClaim(item) {
             </el-select>
           </el-form-item>
           <el-form-item label="日期" required>
-            <el-date-picker
+            <PublishDatePicker
               v-model="form.happenDate"
               type="date"
               value-format="YYYY-MM-DD"
@@ -371,7 +392,7 @@ async function handleClaim(item) {
           <el-input v-model="form.contact" maxlength="64" />
         </el-form-item>
         <el-form-item label="图片">
-          <el-upload
+          <PublishUpload
             v-model:file-list="uploadFiles"
             list-type="picture-card"
             :auto-upload="false"
@@ -379,7 +400,7 @@ async function handleClaim(item) {
             accept="image/jpeg,image/png,image/webp"
           >
             <el-icon><UploadFilled /></el-icon>
-          </el-upload>
+          </PublishUpload>
           <div class="lf-muted">最多 3 张，单张不超过 5MB，支持 JPG / PNG / WebP。</div>
         </el-form-item>
       </el-form>

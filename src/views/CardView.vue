@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 
@@ -43,7 +44,7 @@ async function handleLost() {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">一卡通</h2>
@@ -105,7 +106,7 @@ async function handleLost() {
         </el-table-column>
       </el-table>
     </div>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

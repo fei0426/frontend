@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -108,7 +109,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">个人中心</h2>
@@ -228,7 +229,7 @@ async function handleLogout() {
         <el-button @click="infoVisible = false">关闭</el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

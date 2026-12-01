@@ -59,6 +59,17 @@
       .boot-line.title { height: 26px; width: 46%; background: #dbe3ee; margin-bottom: 28px; }
       .boot-line.short { width: 78%; }
       .boot-btn { height: 44px; border-radius: 10px; background: #dbeafe; margin-top: 28px; }
+      /* 非登录路由：使用通用后台骨架，避免先闪一下登录卡片 */
+      .boot-app { display: none; min-height: 100vh; background: #f5f7fa; }
+      .route-app .boot-skeleton { display: none; }
+      .route-app .boot-app { display: block; }
+      .boot-app-top { height: 56px; background: #ffffff; border-bottom: 1px solid #e6ebf2; }
+      .boot-app-body { display: flex; }
+      .boot-app-nav { width: 208px; padding: 16px 12px; box-sizing: border-box; }
+      .boot-app-nav i { display: block; height: 34px; border-radius: 8px; background: #e8edf5; margin-bottom: 10px; }
+      .boot-app-main { flex: 1; padding: 22px 26px; box-sizing: border-box; }
+      .boot-app-title { width: 200px; height: 22px; border-radius: 6px; background: #e2e8f0; margin-bottom: 18px; }
+      .boot-app-card { height: 120px; border-radius: 12px; background: #ffffff; border: 1px solid #e8edf5; margin-bottom: 14px; }
       @media (max-width: 768px) {
         .boot-brand { display: none; }
         .boot-card { height: auto; }
@@ -72,10 +83,16 @@
       结果挂在 window 上，LoginView 首次渲染时直接复用。
     -->
     <script>
-      window.__captchaPromise = fetch('/api/v1/auth/captcha', { headers: { Accept: 'application/json' } })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { return (j && j.data) || null; })
-        .catch(function () { return null; });
+      (function () {
+        var hash = location.hash || ''
+        var isAuthRoute = !hash || /^#\/(login|register|forgot|sso)/.test(hash)
+        document.documentElement.className += isAuthRoute ? ' route-auth' : ' route-app'
+        if (!isAuthRoute) return
+        window.__captchaPromise = fetch('/api/v1/auth/captcha', { headers: { Accept: 'application/json' } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) { return (j && j.data) || null; })
+          .catch(function () { return null; })
+      })()
     </script>
     <div id="app">
       <div class="boot-skeleton">
@@ -91,6 +108,18 @@
             <div class="boot-line short"></div>
             <div class="boot-line"></div>
             <div class="boot-btn"></div>
+          </div>
+        </div>
+      </div>
+      <div class="boot-app">
+        <div class="boot-app-top"></div>
+        <div class="boot-app-body">
+          <div class="boot-app-nav"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="boot-app-main">
+            <div class="boot-app-title"></div>
+            <div class="boot-app-card"></div>
+            <div class="boot-app-card"></div>
+            <div class="boot-app-card"></div>
           </div>
         </div>
       </div>

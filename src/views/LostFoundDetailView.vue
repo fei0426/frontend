@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import {
   ArrowLeft,
   ChatDotRound,
@@ -41,9 +42,13 @@ onMounted(load)
 async function load() {
   loading.value = true
   try {
-    item.value = await getLostItem(route.params.id)
-    activeImage.value = item.value.images?.[0] || ''
-    await loadComments(1)
+    // 详情与首屏评论互不依赖，并行发起；详情先到先渲染主图，评论失败已在 loadComments 内部吞掉
+    const detailTask = getLostItem(route.params.id)
+    const commentsTask = loadComments(1)
+    const detail = await detailTask
+    item.value = detail
+    activeImage.value = detail.images?.[0] || ''
+    await commentsTask
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
@@ -171,7 +176,7 @@ function formatDateTime(value) {
               :class="{ active: image === activeImage }"
               @click="activeImage = image"
             >
-              <img :src="image" alt="" />
+              <img :src="image" alt="" loading="lazy" decoding="async" />
             </button>
           </div>
         </div>

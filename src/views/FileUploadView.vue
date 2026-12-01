@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import PageContainer from '../components/PageContainer.vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import SparkMD5 from 'spark-md5'
 import { initUpload, uploadChunk, mergeUpload, mergeUploadAsync, getMergeTaskStatus, uploadSmall } from '../api/file'
 
@@ -460,7 +461,7 @@ async function startSmall() {
 </script>
 
 <template>
-  <div>
+  <PageContainer :loading="loading" skeleton="table">
     <div class="page-head">
       <div>
         <h2 class="page-title">文件上传</h2>
@@ -567,5 +568,5 @@ async function startSmall() {
         <el-table-column prop="storageKey" label="storageKey" width="220" show-overflow-tooltip />
       </el-table>
     </div>
-  </div>
+  </PageContainer>
 </template>

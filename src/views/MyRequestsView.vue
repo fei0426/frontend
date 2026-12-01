@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 
@@ -96,7 +97,7 @@ async function handleCancel(row) {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">我的申请</h2>
@@ -177,7 +178,7 @@ async function handleCancel(row) {
         </el-button>
       </template>
     </el-drawer>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

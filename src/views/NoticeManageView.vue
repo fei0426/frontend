@@ -1,5 +1,6 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Bell, Plus, Refresh } from '@element-plus/icons-vue'
 
@@ -117,7 +118,7 @@ function retry(row) {
 </script>
 
 <template>
-  <div>
+  <PageContainer>
     <div class="page-head">
       <div>
         <h2 class="page-title">通知发布管理</h2>
@@ -266,7 +267,7 @@ function retry(row) {
         <el-button type="primary" :icon="Bell" @click="publish">确认发布</el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

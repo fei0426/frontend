@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, onMounted, reactive, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Delete, Edit, Key, Plus, Refresh, Search } from '@element-plus/icons-vue'
@@ -186,7 +187,7 @@ onMounted(fetchList)
 </script>
 
 <template>
-  <div>
+  <PageContainer :loading="loading" skeleton="table">
     <div class="page-head">
       <div>
         <h2 class="page-title">角色管理</h2>
@@ -353,7 +354,7 @@ onMounted(fetchList)
         <el-button type="primary" @click="savePermissions">保存授权</el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

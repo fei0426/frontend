@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 
 import { getAuditLogDetail, getAuditLogs } from '../api/audit'
@@ -77,7 +78,7 @@ onMounted(fetchList)
 </script>
 
 <template>
-  <div>
+  <PageContainer :loading="loading" skeleton="table">
     <div class="page-head">
       <div>
         <h2 class="page-title">审计日志</h2>
@@ -171,7 +172,7 @@ onMounted(fetchList)
         <pre v-if="detail" class="detail-json">{{ JSON.stringify(detail.detail || {}, null, 2) }}</pre>
       </div>
     </el-drawer>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>

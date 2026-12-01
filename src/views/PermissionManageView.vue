@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
@@ -153,7 +154,7 @@ onMounted(fetchTree)
 </script>
 
 <template>
-  <div>
+  <PageContainer :loading="loading" skeleton="table">
     <div class="page-head">
       <div>
         <h2 class="page-title">权限管理</h2>
@@ -282,7 +283,7 @@ onMounted(fetchTree)
         <el-button type="primary" @click="submitForm">保存</el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageContainer>
 </template>
 
 <style scoped>
