@@ -32,6 +32,7 @@ export const menuTree = [
     icon: 'grid',
     children: [
       item('/services', 'services', () => import('../views/ServicesView.vue'), '服务事项', 'service:item:list', 'grid'),
+      item('/todos', 'todos', () => import('../views/TodoView.vue'), '我的待办', '', 'bell'),
       item('/my-requests', 'my-requests', () => import('../views/MyRequestsView.vue'), '我的申请', 'service:request:list', 'tickets'),
       item('/approvals', 'approvals', () => import('../views/ApprovalView.vue'), '待办审批', 'service:approval:list', 'checked')
     ]
@@ -57,6 +58,7 @@ export const menuTree = [
       item('/roles', 'roles', () => import('../views/RoleManageView.vue'), '角色管理', 'system:role:list', 'key'),
       item('/permissions', 'permissions', () => import('../views/PermissionManageView.vue'), '权限管理', 'system:permission:list', 'lock'),
       item('/audit-logs', 'audit-logs', () => import('../views/AuditLogView.vue'), '审计日志', 'system:audit:view', 'data-analysis'),
+      item('/mq-monitor', 'mq-monitor', () => import('../views/MqMonitorView.vue'), '消息队列大屏', 'system:audit:view', 'connection'),
       item('/notices/manage', 'notice-manage', () => import('../views/NoticeManageView.vue'), '通知发布', 'notice:notice:publish', 'bell'),
       item('/knowledge', 'knowledge', () => import('../views/KnowledgeView.vue'), '知识库管理', 'qa:knowledge:list', 'grid')
     ]
