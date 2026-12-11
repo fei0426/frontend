@@ -16,8 +16,8 @@ import LostMatchConfirmDialog from './LostMatchConfirmDialog.vue'
 const props = defineProps({
   itemId: { type: [String, Number], required: true },
   sourceMine: { type: Boolean, default: false },
-  // 物品发布时间：后端 matches 接口暂不返回 matchingStatus，
-  // 用「刚发布 + 暂无候选」来推断还在匹配中，避免先闪一句「暂未发现相似物品」
+  // 后端 /matches 现已返回 matchingStatus（PENDING/READY/FAILED）；
+  // publishedAt 只作为老版本后端的兜底，用来推断「刚发布、还在算向量」
   publishedAt: { type: String, default: '' }
 })
 
