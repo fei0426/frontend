@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ArrowLeft, DocumentChecked, UploadFilled } from '@element-plus/icons-vue'
 
 import { findService } from '../mock/services'
+import { submitApply } from '../api/svc'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,6 +14,7 @@ const service = computed(() => findService(route.params.id))
 const formRef = ref(null)
 const form = reactive({})
 const uploading = reactive({})
+const submitting = ref(false)
 
 function resetForm() {
   Object.keys(form).forEach((key) => delete form[key])
@@ -56,6 +58,20 @@ function buildPayload() {
   }
 }
 
+/** 表单里上传字段是 fileList，提交前只保留文件名，避免把 File 对象发给后端 */
+function buildFormData() {
+  const data = {}
+  Object.keys(form).forEach((key) => {
+    const value = form[key]
+    if (Array.isArray(value)) {
+      data[key] = value.map((item) => item?.name || String(item))
+    } else {
+      data[key] = value
+    }
+  })
+  return data
+}
+
 async function handleSubmit() {
   if (!formRef.value) return
   try {
@@ -64,9 +80,17 @@ async function handleSubmit() {
     ElMessage.warning('还有必填项没有填写')
     return
   }
-  console.log('提交申请', buildPayload())
-  ElMessage.success('申请已提交，可在"我的申请"中查看进度')
-  router.push('/my-requests')
+  if (!service.value) return
+  submitting.value = true
+  try {
+    const result = await submitApply({ itemCode: service.value.id, form: buildFormData() })
+    ElMessage.success(`申请已提交，单号 ${result.requestNo}，最晚响应时间 ${result.deadline}`)
+    router.push('/my-requests')
+  } catch (error) {
+    ElMessage.error(error?.message || '提交失败，请稍后重试')
+  } finally {
+    submitting.value = false
+  }
 }
 
 function handleDraft() {
@@ -206,7 +230,7 @@ function handleDraft() {
 
         <div class="form-foot">
           <div>
-            <el-button type="primary" @click="handleSubmit">提交申请</el-button>
+            <el-button type="primary" :loading="submitting" @click="handleSubmit">提交申请</el-button>
             <el-button @click="handleDraft">保存草稿</el-button>
           </div>
           <span class="muted">提交后可在"我的申请"中查看进度</span>

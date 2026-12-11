@@ -81,8 +81,11 @@ async function toggleLike(book) {
     return
   }
   try {
-    const res = await recordBehavior(book.id, 'like')
+    // 埋点：点赞来源取决于这本书出现在推荐位还是检索结果里
+    const source = recommend.value.some((item) => item.id === book.id) ? 'recommend' : 'list'
+    const res = await recordBehavior(book.id, 'like', { source })
     syncBookState(book.id, { liked: res.liked, likeCount: res.likeCount })
+    // status=QUEUED 说明投票已进消息队列，落库是异步的，这里按乐观值渲染
     await refreshRecommend()
   } catch {
     // 错误提示由 request 拦截器统一处理
@@ -95,7 +98,8 @@ async function openBook(book) {
   activeTab.value = 'search'
   if (fallback.value || !book.id) return
   try {
-    await recordBehavior(book.id, 'click')
+    const source = recommend.value.some((item) => item.id === book.id) ? 'recommend' : 'list'
+    await recordBehavior(book.id, 'click', { source })
     book.clickCount = (book.clickCount || 0) + 1
   } catch {
     // 忽略点击上报失败，不影响检索
