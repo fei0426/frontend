@@ -27,6 +27,11 @@ request.interceptors.response.use(
   (response) => response.data,
   (error) => {
     const status = error.response?.status
+    // silent:true 的请求（如 AI 匹配轮询）失败时不弹全局提示，由调用方自己降级
+    const silent = error.config?.silent
+    if (silent && status !== 401) {
+      return Promise.reject(error)
+    }
 
     const isLoginRequest = error.config?.url?.includes('/auth/login')
 

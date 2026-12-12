@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -61,12 +61,27 @@ function iconOf(name) {
 import { useAuthStore } from '../stores/auth'
 import { menuTree } from '../router/menu'
 import { notices, markAllRead } from '../mock/notices'
+import {
+  getUnreadNotificationCount,
+  listUserNotifications,
+  markAllNotificationsRead,
+  markNotificationRead
+} from '../api/lostMatch'
+import NotificationMatchItem from '../components/lostmatch/NotificationMatchItem.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const unreadCount = computed(() => notices.filter((item) => item.unread).length)
+// 失物匹配消息：真实的站内通知（AI 匹配异步产生）
+const matchNotifications = ref([])
+const matchUnread = ref(0)
+const matchLoading = ref(false)
+const noticeTab = ref('notice')
+
+const noticeUnread = computed(() => notices.filter((item) => item.unread).length)
+// 角标 = 校园公告未读 + 失物匹配未读，超过 99 显示 99+
+const unreadCount = computed(() => noticeUnread.value + matchUnread.value)
 const pageTitle = computed(() => route.meta?.title || '工作台')
 const authInitial = computed(() => (auth.name || '校园用户').trim().slice(0, 1))
 const roleLabel = computed(() => auth.roles?.join(' / ') || '校园用户')
@@ -85,7 +100,68 @@ onMounted(() => {
   mediaQuery = window.matchMedia('(max-width: 900px)')
   syncViewport(mediaQuery)
   mediaQuery.addEventListener('change', syncViewport)
+  loadMatchNotifications()
+  loadMatchUnread()
 })
+
+// 打开弹层时刷新一次，避免长时间挂着页面看不到新消息
+watch(noticeVisible, (visible) => {
+  if (visible) {
+    loadMatchNotifications()
+    loadMatchUnread()
+  }
+})
+
+async function loadMatchNotifications() {
+  matchLoading.value = true
+  try {
+    const data = await listUserNotifications({ page: 1, size: 20 })
+    matchNotifications.value = data.list || []
+  } catch (error) {
+    // 匹配服务/通知接口不可用时静默降级，校园公告照常可用
+    matchNotifications.value = []
+  } finally {
+    matchLoading.value = false
+  }
+}
+
+async function loadMatchUnread() {
+  try {
+    matchUnread.value = await getUnreadNotificationCount()
+  } catch (error) {
+    matchUnread.value = 0
+  }
+}
+
+async function openMatchNotification(notification) {
+  // 先本地减一，接口失败再回滚；标记已读失败仍然允许跳转
+  const wasUnread = !notification.read
+  if (wasUnread) {
+    notification.read = true
+    matchUnread.value = Math.max(0, matchUnread.value - 1)
+  }
+  noticeVisible.value = false
+  const payload = notification.payload || {}
+  if (payload.matchId && payload.sourceItemId) {
+    router.push({
+      path: `/lostfound/${payload.candidateItemId || payload.sourceItemId}`,
+      query: {
+        matchId: payload.matchId,
+        sourceItemId: payload.sourceItemId
+      }
+    })
+  } else {
+    router.push('/notifications?tab=match')
+  }
+  if (wasUnread) {
+    try {
+      await markNotificationRead(notification.id)
+    } catch (error) {
+      notification.read = false
+      matchUnread.value += 1
+    }
+  }
+}
 
 onBeforeUnmount(() => {
   mediaQuery?.removeEventListener('change', syncViewport)
@@ -95,14 +171,23 @@ function openNotice(item) {
   item.unread = false
 }
 
-function handleMarkAllRead() {
+async function handleMarkAllRead() {
   markAllRead()
+  matchNotifications.value.forEach((row) => {
+    row.read = true
+  })
+  matchUnread.value = 0
   ElMessage.success('已全部标记为已读')
+  try {
+    await markAllNotificationsRead()
+  } catch (error) {
+    loadMatchUnread()
+  }
 }
 
 function goAllNotices() {
   noticeVisible.value = false
-  router.push('/notices')
+  router.push(noticeTab.value === 'match' ? '/notifications?tab=match' : '/notices')
 }
 
 const visibleMenus = computed(() =>
@@ -231,7 +316,7 @@ function handleUserCommand(command) {
             </template>
 
             <div class="notice-popover-head">
-              <span class="notice-popover-title">通知公告</span>
+              <span class="notice-popover-title">消息中心</span>
               <el-button
                 link
                 type="primary"
@@ -242,7 +327,28 @@ function handleUserCommand(command) {
               </el-button>
             </div>
 
-            <ul class="notice-list">
+            <div class="notice-tabs">
+              <button
+                type="button"
+                class="notice-tab"
+                :class="{ active: noticeTab === 'notice' }"
+                @click="noticeTab = 'notice'"
+              >
+                校园公告
+                <span v-if="noticeUnread" class="notice-tab-count">{{ noticeUnread }}</span>
+              </button>
+              <button
+                type="button"
+                class="notice-tab"
+                :class="{ active: noticeTab === 'match' }"
+                @click="noticeTab = 'match'"
+              >
+                失物匹配
+                <span v-if="matchUnread" class="notice-tab-count">{{ matchUnread }}</span>
+              </button>
+            </div>
+
+            <ul v-if="noticeTab === 'notice'" class="notice-list">
               <li
                 v-for="item in notices"
                 :key="item.id"
@@ -256,6 +362,20 @@ function handleUserCommand(command) {
                 </div>
                 <div class="notice-item-meta">{{ item.publisher }} · {{ item.publishAt }}</div>
               </li>
+            </ul>
+
+            <ul v-else class="notice-list">
+              <li v-if="matchLoading" class="notice-empty">正在加载…</li>
+              <template v-else-if="matchNotifications.length">
+                <NotificationMatchItem
+                  v-for="row in matchNotifications"
+                  :key="row.id"
+                  :notification="row"
+                  @read="() => {}"
+                  @open="openMatchNotification"
+                />
+              </template>
+              <li v-else class="notice-empty">暂无失物匹配提醒</li>
             </ul>
 
             <div class="notice-popover-foot">
@@ -580,6 +700,56 @@ function handleUserCommand(command) {
   padding: 0;
   overflow-y: auto;
   list-style: none;
+}
+
+.notice-popover .notice-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--sp-border);
+}
+
+.notice-popover .notice-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sp-muted);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.notice-popover .notice-tab:hover {
+  background: var(--sp-surface-soft);
+}
+
+.notice-popover .notice-tab.active {
+  border-color: var(--sp-border);
+  background: var(--sp-surface-tint);
+  color: var(--sp-primary-strong);
+  font-weight: 650;
+}
+
+.notice-popover .notice-tab-count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--sp-amber, #d9963f);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.notice-popover .notice-empty {
+  padding: 28px 8px;
+  color: var(--sp-muted);
+  font-size: 12px;
+  text-align: center;
 }
 
 .notice-popover .notice-item {

@@ -87,6 +87,13 @@ export const extraRoutes = [
     name: 'notices',
     component: () => import('../views/NoticeView.vue'),
     meta: { title: '通知公告', permission: 'notice:notice:list' }
+  },
+  {
+    // 消息中心：校园公告 + 失物匹配，从右上角铃铛进入
+    path: '/notifications',
+    name: 'notifications',
+    component: () => import('../views/NotificationCenterView.vue'),
+    meta: { title: '消息中心', permission: '' }
   }
 ]
 

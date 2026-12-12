@@ -19,4 +19,20 @@ app.use(router)
 // 注册按钮级权限指令 v-permission
 app.directive('permission', permission)
 
+/**
+ * 视口自适应缩放。
+ * 主布局最小宽度是 1180px（assets/main.css），窗口比它窄时页面会横向溢出、
+ * 左侧内容被裁掉，看起来像"字特别大"。这里按视口宽度等比例缩放整页，
+ * 保证笔记本小屏 / 非 100% 系统缩放下也能完整显示（浏览器缩放保持 100%）。
+ */
+function fitLayoutScale() {
+  const BASE_WIDTH = 1180
+  const scale = Math.min(1, window.innerWidth / BASE_WIDTH)
+  const applied = scale >= 0.999 ? 1 : Math.max(scale, 0.7)
+  document.documentElement.style.zoom = applied >= 0.999 ? '' : String(applied)
+}
+
+fitLayoutScale()
+window.addEventListener('resize', fitLayoutScale)
+
 app.mount('#app')
