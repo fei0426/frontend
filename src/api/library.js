@@ -19,6 +19,26 @@ export async function getRecommendations(limit = 6) {
   return unwrap(response)
 }
 
+export async function listCurrentLoans() {
+  return unwrap(await request.get('/library/loans/current'))
+}
+
+export async function listLoanHistory() {
+  return unwrap(await request.get('/library/loans/history'))
+}
+
+export async function borrowBook(bookId) {
+  return unwrap(await request.post(`/library/books/${bookId}/borrow`))
+}
+
+export async function renewLoan(loanId) {
+  return unwrap(await request.post(`/library/loans/${loanId}/renew`))
+}
+
+export async function returnLoan(loanId) {
+  return unwrap(await request.post(`/library/loans/${loanId}/return`))
+}
+
 /**
  * 上报一条埋点事件：action 为 click 或 like（like 为点赞开关）。
  *

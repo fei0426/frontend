@@ -16,6 +16,7 @@ import {
 import {
   addLostComment,
   claimLostItem,
+  deleteLostItem,
   deleteLostComment,
   getLostItem,
   listLostComments
@@ -35,6 +36,7 @@ const commentPage = ref(1)
 const commentSize = 20
 const commentText = ref('')
 const commentSubmitting = ref(false)
+const deleting = ref(false)
 
 // 从消息中心进来时 URL 带 matchId + sourceItemId，用于展示上下文确认条
 const contextMatchId = computed(() => route.query.matchId || '')
@@ -153,6 +155,33 @@ async function markFound() {
   }
 }
 
+async function removeItem() {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除“${item.value.title}”吗？删除后将不再显示在失物招领列表中。`,
+      '删除信息',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  deleting.value = true
+  try {
+    await deleteLostItem(item.value.id)
+    ElMessage.success('信息已删除')
+    await router.replace('/lostfound')
+  } catch (error) {
+    ElMessage.error(error.message || '删除失败')
+  } finally {
+    deleting.value = false
+  }
+}
+
 function formatDateTime(value) {
   if (!value) return '-'
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
@@ -184,6 +213,7 @@ function onMatchCountChange(count) {
           {{ item.categoryName }} · 发布于 {{ formatDateTime(item.createTime) }}
         </p>
       </div>
+      <div v-if="item?.mine" class="detail-head-actions">
       <el-button
         v-if="item?.mine && item.status === 1"
         type="primary"
@@ -192,6 +222,16 @@ function onMatchCountChange(count) {
       >
         标记已找到
       </el-button>
+      <el-button
+        type="danger"
+        plain
+        :icon="Delete"
+        :loading="deleting"
+        @click="removeItem"
+      >
+        删除
+      </el-button>
+      </div>
     </header>
 
     <template v-if="item">
@@ -353,6 +393,12 @@ function onMatchCountChange(count) {
 .detail-head :deep(.el-button.is-link) {
   margin-bottom: 10px;
   color: var(--sp-muted);
+}
+
+.detail-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .detail-grid {
