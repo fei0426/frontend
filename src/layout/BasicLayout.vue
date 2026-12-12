@@ -25,7 +25,8 @@ import {
   SwitchButton,
   Tickets,
   UploadFilled,
-  User
+  User,
+  UserFilled
 } from '@element-plus/icons-vue'
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
@@ -85,10 +86,13 @@ const unreadCount = computed(() => noticeUnread.value + matchUnread.value)
 const pageTitle = computed(() => route.meta?.title || '工作台')
 const authInitial = computed(() => (auth.name || '校园用户').trim().slice(0, 1))
 const roleLabel = computed(() => auth.roles?.join(' / ') || '校园用户')
+const canAddAccount = computed(() => auth.accounts.length < 3)
 
 const noticeVisible = ref(false)
 const mobileMenuOpen = ref(false)
 const isMobile = ref(false)
+const accountDialogVisible = ref(false)
+const switchingAccountId = ref('')
 let mediaQuery
 
 function syncViewport(event) {
@@ -223,9 +227,47 @@ function handleUserCommand(command) {
     router.push('/profile')
     return
   }
+  if (command === 'switch') {
+    accountDialogVisible.value = true
+    return
+  }
   if (command === 'logout') {
     handleLogout()
   }
+}
+
+async function switchToAccount(account) {
+  if (String(account.id) === String(auth.id)) return
+  switchingAccountId.value = account.id
+  try {
+    await auth.switchAccount(account.id)
+    accountDialogVisible.value = false
+    ElMessage.success(`已切换为 ${auth.name}`)
+    await router.replace('/home')
+    window.location.reload()
+  } catch (error) {
+    ElMessage.error(error.message || '账号切换失败')
+  } finally {
+    switchingAccountId.value = ''
+  }
+}
+
+async function loginAnotherAccount() {
+  if (!canAddAccount.value) {
+    ElMessage.warning('最多保存 3 个账号')
+    return
+  }
+  accountDialogVisible.value = false
+  auth.logout()
+  await router.replace('/login')
+}
+
+function accountInitial(account) {
+  return (account.name || account.username || '?').trim().slice(0, 1)
+}
+
+function accountRole(account) {
+  return account.roles?.join(' / ') || '校园用户'
 }
 </script>
 
@@ -398,12 +440,66 @@ function handleUserCommand(command) {
                 <el-dropdown-item command="profile" :icon="User">
                   个人中心
                 </el-dropdown-item>
-                <el-dropdown-item command="logout" :icon="SwitchButton" divided>
+                <el-dropdown-item command="switch" :icon="UserFilled" divided>
+                  切换账号
+                </el-dropdown-item>
+                <el-dropdown-item command="logout" :icon="SwitchButton">
                   退出登录
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
+
+          <el-dialog
+            v-model="accountDialogVisible"
+            title="切换账号"
+            width="460px"
+            append-to-body
+          >
+            <div class="account-switch-list">
+              <button
+                v-for="account in auth.accounts"
+                :key="account.id"
+                type="button"
+                class="account-switch-item"
+                :class="{ active: String(account.id) === String(auth.id) }"
+                :disabled="switchingAccountId === account.id"
+                @click="switchToAccount(account)"
+              >
+                <span class="account-switch-avatar">{{ accountInitial(account) }}</span>
+                <span class="account-switch-copy">
+                  <strong>{{ account.name || account.username }}</strong>
+                  <small>{{ account.username }} · {{ accountRole(account) }}</small>
+                </span>
+                <el-tag
+                  v-if="String(account.id) === String(auth.id)"
+                  type="success"
+                  effect="plain"
+                  size="small"
+                >
+                  当前账号
+                </el-tag>
+                <span v-else class="account-switch-action">
+                  {{ switchingAccountId === account.id ? '切换中…' : '切换' }}
+                </span>
+              </button>
+
+              <el-empty
+                v-if="!auth.accounts.length"
+                description="暂无已保存的登录账号"
+                :image-size="80"
+              />
+            </div>
+
+            <template #footer>
+              <div class="account-dialog-footer">
+                <span>已保存 {{ auth.accounts.length }} / 3 个账号</span>
+                <el-button type="primary" plain @click="loginAnotherAccount">
+                  添加其他账号
+                </el-button>
+              </div>
+            </template>
+          </el-dialog>
         </div>
       </el-header>
 
@@ -616,6 +712,95 @@ function handleUserCommand(command) {
 .layout-user-arrow {
   color: var(--sp-faint);
   font-size: 12px;
+}
+
+.account-switch-list {
+  display: grid;
+  gap: 10px;
+}
+
+.account-switch-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 64px;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--sp-border);
+  border-radius: 8px;
+  background: var(--sp-surface);
+  color: var(--sp-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.account-switch-item:hover:not(:disabled),
+.account-switch-item.active {
+  border-color: var(--sp-primary);
+  background: var(--sp-surface-soft);
+}
+
+.account-switch-item:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.account-switch-avatar {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--sp-sage);
+  color: var(--sp-primary-strong);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.account-switch-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 3px;
+}
+
+.account-switch-copy strong {
+  overflow: hidden;
+  color: var(--sp-ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-switch-copy small {
+  overflow: hidden;
+  color: var(--sp-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-switch-action {
+  flex: 0 0 auto;
+  color: var(--sp-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.account-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-dialog-footer > span {
+  color: var(--sp-faint);
+  font-size: 11px;
 }
 
 .layout-main {

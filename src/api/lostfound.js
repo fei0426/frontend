@@ -38,6 +38,11 @@ export async function claimLostItem(id) {
   return unwrap(response)
 }
 
+export async function deleteLostItem(id) {
+  const response = await request.delete(`/lostfound/items/${id}`)
+  return unwrap(response)
+}
+
 export async function listLostComments(id, params = { page: 1, size: 20 }) {
   const response = await request.get(`/lostfound/items/${id}/comments`, { params })
   return unwrap(response)

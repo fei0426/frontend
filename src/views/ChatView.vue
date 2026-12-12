@@ -1,10 +1,10 @@
 <script setup>
-import ChatBox from '../components/ChatBox.vue'
+import QaWorkbench from '../components/QaWorkbench.vue'
 </script>
 
 <template>
   <div class="chat-page">
-    <ChatBox />
+    <QaWorkbench />
   </div>
 </template>
 

@@ -60,7 +60,7 @@ export const menuTree = [
       item('/audit-logs', 'audit-logs', () => import('../views/AuditLogView.vue'), '审计日志', 'system:audit:view', 'data-analysis'),
       item('/mq-monitor', 'mq-monitor', () => import('../views/MqMonitorView.vue'), '消息队列大屏', 'system:audit:view', 'connection'),
       item('/notices/manage', 'notice-manage', () => import('../views/NoticeManageView.vue'), '通知发布', 'notice:notice:publish', 'bell'),
-      item('/knowledge', 'knowledge', () => import('../views/KnowledgeView.vue'), '知识库管理', 'qa:knowledge:list', 'grid')
+      item('/knowledge', 'knowledge', () => import('../views/KnowledgeManager.vue'), '知识库管理', 'qa:knowledge:list', 'grid')
     ]
   }
 ]
