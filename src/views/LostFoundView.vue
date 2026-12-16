@@ -22,6 +22,7 @@ import {
 import {
   claimLostItem,
   createLostItem,
+  deleteLostItem,
   getHotItems,
   listLostItems,
   lostCategoryOptions
@@ -58,6 +59,7 @@ const size = ref(12)
 const dialogVisible = ref(false)
 const submitting = ref(false)
 const uploadFiles = ref([])
+const deletingId = ref(null)
 
 // ---------- 实时热门（后端 Redis 热度榜） ----------
 const hotItems = ref([])
@@ -250,6 +252,34 @@ async function handleClaim(item) {
     ElMessage.error(error.message)
   }
 }
+
+async function handleDelete(item) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除“${item.title}”吗？删除后将不再显示在失物招领列表中。`,
+      '删除信息',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  deletingId.value = item.id
+  try {
+    await deleteLostItem(item.id)
+    items.value = items.value.filter((row) => row.id !== item.id)
+    total.value = Math.max(0, total.value - 1)
+    ElMessage.success('信息已删除')
+  } catch (error) {
+    ElMessage.error(error.message || '删除失败')
+  } finally {
+    deletingId.value = null
+  }
+}
 </script>
 
 <template>
@@ -387,6 +417,16 @@ async function handleClaim(item) {
               <div class="lf-card-foot">
                 <span>发布者：{{ item.publisher }}</span>
                 <span class="lf-foot-right">
+                  <el-button
+                    v-if="item.mine"
+                    link
+                    type="danger"
+                    size="small"
+                    :loading="deletingId === item.id"
+                    @click.stop="handleDelete(item)"
+                  >
+                    删除
+                  </el-button>
                   <el-button
                     v-if="item.mine && item.status === 1"
                     link

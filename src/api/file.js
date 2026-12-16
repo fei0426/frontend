@@ -52,26 +52,6 @@ export async function mergeUpload({ uploadId }) {
   return unwrap(res)
 }
 
-/* ==================== 异步合并（消息队列） ==================== */
-
-/**
- * 提交异步合并任务（基于 Redis Streams 消息队列）
- * 立即返回 taskId，前端通过轮询 getMergeTaskStatus 获取进度
- */
-export async function mergeUploadAsync({ uploadId }) {
-  const res = await request.post('/file/merge/async', { uploadId })
-  return unwrap(res)
-}
-
-/**
- * 查询异步合并任务状态
- * 返回任务状态、进度百分比、当前步骤、成功/失败信息等
- */
-export async function getMergeTaskStatus(taskId) {
-  const res = await request.get('/file/merge/task', { params: { taskId } })
-  return unwrap(res)
-}
-
 /* ==================== 小文件批量上传 ==================== */
 
 // 多个文件都用同一个字段名 files 追加

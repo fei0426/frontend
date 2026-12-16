@@ -5,6 +5,8 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ArrowLeft, DocumentChecked, UploadFilled } from '@element-plus/icons-vue'
 
 import { findService } from '../mock/services'
+import { submitApply } from '../api/svc'
+import { uploadSmall } from '../api/file'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,13 +15,20 @@ const service = computed(() => findService(route.params.id))
 const formRef = ref(null)
 const form = reactive({})
 const uploading = reactive({})
+const uploaded = reactive({})      // 已真正上传到服务器的文件：{ name, url }
+const uploadBusy = reactive({})    // 该字段是否正在上传
+const uploadProgress = reactive({}) // 上传进度 0-100
+const submitting = ref(false)
 
 function resetForm() {
   Object.keys(form).forEach((key) => delete form[key])
   Object.keys(uploading).forEach((key) => delete uploading[key])
+  Object.keys(uploaded).forEach((key) => delete uploaded[key])
+  Object.keys(uploadBusy).forEach((key) => delete uploadBusy[key])
   service.value?.fields.forEach((field) => {
     form[field.key] = ''
     uploading[field.key] = []
+    uploaded[field.key] = []
   })
 }
 
@@ -28,7 +37,8 @@ watch(() => route.params.id, resetForm, { immediate: true })
 const rules = computed(() => {
   const result = {}
   service.value?.fields.forEach((field) => {
-    if (field.required) {
+    // 上传字段的文件存放在 uploading 里，不能挂 el-form 的 required 规则，否则永远校验不过
+    if (field.required && field.type !== 'upload') {
       result[field.key] = [
         { required: true, message: `请填写${field.label}`, trigger: 'blur' }
       ]
@@ -37,12 +47,38 @@ const rules = computed(() => {
   return result
 })
 
-function onFileChange(field, file, fileList) {
+async function onFileChange(field, file, fileList) {
   uploading[field.key] = fileList
+  if (!file?.raw) return
+  uploadBusy[field.key] = true
+  uploadProgress[field.key] = 0
+  try {
+    const result = await uploadSmall({
+      files: [file.raw],
+      onProgress: (p) => {
+        uploadProgress[field.key] = Math.round(p * 100)
+      }
+    })
+    const stored = result?.files?.[0]
+    if (!stored?.success) {
+      throw new Error(stored?.message || '上传失败')
+    }
+    uploaded[field.key].push({
+      name: stored.fileName || file.name,
+      url: stored.fileUrl || ''
+    })
+  } catch (e) {
+    ElMessage.error(`${file.name} 上传失败：${e?.message || '未知错误'}`)
+    uploading[field.key] = uploading[field.key].filter((item) => item.uid !== file.uid)
+  } finally {
+    uploadBusy[field.key] = false
+    uploadProgress[field.key] = 0
+  }
 }
 
 function onFileRemove(field, file, fileList) {
   uploading[field.key] = fileList
+  uploaded[field.key] = uploaded[field.key].filter((item) => item.name !== file.name)
 }
 
 function buildPayload() {
@@ -56,6 +92,26 @@ function buildPayload() {
   }
 }
 
+/** 表单里上传字段是 fileList，提交前只保留文件名，避免把 File 对象发给后端 */
+function buildFormData() {
+  const data = {}
+  Object.keys(form).forEach((key) => {
+    const value = form[key]
+    if (Array.isArray(value)) {
+      data[key] = value.map((item) => item?.name || String(item))
+    } else {
+      data[key] = value
+    }
+  })
+  // 上传字段：提交已真正上传到服务器的附件（名称 + 访问地址）
+  Object.keys(uploaded).forEach((key) => {
+    if (uploaded[key]?.length) {
+      data[key] = uploaded[key]
+    }
+  })
+  return data
+}
+
 async function handleSubmit() {
   if (!formRef.value) return
   try {
@@ -64,9 +120,31 @@ async function handleSubmit() {
     ElMessage.warning('还有必填项没有填写')
     return
   }
-  console.log('提交申请', buildPayload())
-  ElMessage.success('申请已提交，可在"我的申请"中查看进度')
-  router.push('/my-requests')
+  if (!service.value) return
+  const busyField = service.value.fields.find(
+    (field) => field.type === 'upload' && uploadBusy[field.key]
+  )
+  if (busyField) {
+    ElMessage.warning(`${busyField.label} 正在上传，请稍候`)
+    return
+  }
+  const missingUpload = service.value.fields.find(
+    (field) => field.type === 'upload' && field.required && !uploaded[field.key]?.length
+  )
+  if (missingUpload) {
+    ElMessage.warning(`请上传${missingUpload.label}`)
+    return
+  }
+  submitting.value = true
+  try {
+    const result = await submitApply({ itemCode: service.value.id, form: buildFormData() })
+    ElMessage.success(`申请已提交，单号 ${result.requestNo}，最晚响应时间 ${result.deadline}`)
+    router.push('/my-requests')
+  } catch (error) {
+    ElMessage.error(error?.message || '提交失败，请稍后重试')
+  } finally {
+    submitting.value = false
+  }
 }
 
 function handleDraft() {
@@ -196,9 +274,22 @@ function handleDraft() {
                   <template #tip>
                     <div class="muted upload-tip">
                       {{ field.tip || '支持 jpg / png / pdf，最多上传 3 个文件' }}
+                      <span v-if="uploadBusy[field.key]"> 上传中 {{ uploadProgress[field.key] }}%</span>
                     </div>
                   </template>
                 </el-upload>
+                <div v-if="uploaded[field.key]?.length" class="uploaded-list">
+                  <span class="muted">已上传：</span>
+                  <a
+                    v-for="item in uploaded[field.key]"
+                    :key="item.url"
+                    :href="item.url"
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    {{ item.name }}
+                  </a>
+                </div>
               </div>
             </el-form-item>
           </div>
@@ -206,7 +297,7 @@ function handleDraft() {
 
         <div class="form-foot">
           <div>
-            <el-button type="primary" @click="handleSubmit">提交申请</el-button>
+            <el-button type="primary" :loading="submitting" @click="handleSubmit">提交申请</el-button>
             <el-button @click="handleDraft">保存草稿</el-button>
           </div>
           <span class="muted">提交后可在"我的申请"中查看进度</span>
@@ -387,6 +478,23 @@ function handleDraft() {
 .upload-tip {
   padding-top: 7px;
   text-align: left;
+}
+
+.uploaded-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  font-size: 13px;
+}
+
+.uploaded-list a {
+  color: var(--sp-primary);
+  text-decoration: none;
+}
+
+.uploaded-list a:hover {
+  text-decoration: underline;
 }
 
 .form-foot {

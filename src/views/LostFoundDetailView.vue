@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -16,28 +16,54 @@ import {
 import {
   addLostComment,
   claimLostItem,
+  deleteLostItem,
   deleteLostComment,
   getLostItem,
   listLostComments
 } from '../api/lostfound'
+import LostMatchSection from '../components/lostmatch/LostMatchSection.vue'
+import LostMatchContextBar from '../components/lostmatch/LostMatchContextBar.vue'
 
 const route = useRoute()
 const router = useRouter()
 const item = ref(null)
 const loading = ref(false)
 const activeImage = ref('')
+const matchCount = ref(0)
 const comments = ref([])
 const commentTotal = ref(0)
 const commentPage = ref(1)
 const commentSize = 20
 const commentText = ref('')
 const commentSubmitting = ref(false)
+const deleting = ref(false)
+
+// 从消息中心进来时 URL 带 matchId + sourceItemId，用于展示上下文确认条
+const contextMatchId = computed(() => route.query.matchId || '')
+const contextSourceItemId = computed(() => route.query.sourceItemId || '')
 
 const commentPages = computed(() =>
   Math.max(1, Math.ceil(commentTotal.value / commentSize))
 )
 
-onMounted(load)
+// 详情页会被多个 id 复用（列表→详情、候选→候选），必须监听 id 变化重新拉取，
+// 否则从通知跳转过来时会继续显示上一个物品的内容。
+watch(
+  () => [route.params.id, route.query.matchId, route.query.sourceItemId],
+  ([id], prev) => {
+    if (!id) return
+    if (!prev || String(prev[0]) !== String(id)) {
+      item.value = null
+      activeImage.value = ''
+      matchCount.value = 0
+      comments.value = []
+      commentTotal.value = 0
+      commentPage.value = 1
+    }
+    load()
+  },
+  { immediate: true }
+)
 
 async function load() {
   loading.value = true
@@ -129,9 +155,49 @@ async function markFound() {
   }
 }
 
+async function removeItem() {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除“${item.value.title}”吗？删除后将不再显示在失物招领列表中。`,
+      '删除信息',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  deleting.value = true
+  try {
+    await deleteLostItem(item.value.id)
+    ElMessage.success('信息已删除')
+    await router.replace('/lostfound')
+  } catch (error) {
+    ElMessage.error(error.message || '删除失败')
+  } finally {
+    deleting.value = false
+  }
+}
+
 function formatDateTime(value) {
   if (!value) return '-'
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
+}
+
+// 候选卡片点击：带上 matchId/sourceItemId，候选页才能显示确认条
+function openCandidate(match) {
+  const query = {
+    matchId: match.matchId,
+    sourceItemId: item.value.id
+  }
+  router.push({ path: `/lostfound/${match.candidateItemId}`, query })
+}
+
+function onMatchCountChange(count) {
+  matchCount.value = count
 }
 </script>
 
@@ -147,6 +213,7 @@ function formatDateTime(value) {
           {{ item.categoryName }} · 发布于 {{ formatDateTime(item.createTime) }}
         </p>
       </div>
+      <div v-if="item?.mine" class="detail-head-actions">
       <el-button
         v-if="item?.mine && item.status === 1"
         type="primary"
@@ -155,9 +222,27 @@ function formatDateTime(value) {
       >
         标记已找到
       </el-button>
+      <el-button
+        type="danger"
+        plain
+        :icon="Delete"
+        :loading="deleting"
+        @click="removeItem"
+      >
+        删除
+      </el-button>
+      </div>
     </header>
 
     <template v-if="item">
+      <!-- 从消息中心跳进来才显示：告诉用户在确认哪一条匹配关系 -->
+      <LostMatchContextBar
+        v-if="contextMatchId && contextSourceItemId"
+        :match-id="contextMatchId"
+        :source-item-id="contextSourceItemId"
+        @open-candidate="router.push(`/lostfound/${$event.candidateItemId}`)"
+      />
+
       <section class="detail-grid">
         <div class="detail-media panel">
           <div class="main-image" :class="'category-' + item.categoryCode">
@@ -220,6 +305,16 @@ function formatDateTime(value) {
           </div>
         </aside>
       </section>
+
+      <!-- 相似物品：放在主图和物品信息之后、评论区之前；候选页（带 matchId 进来）不再重复展示 -->
+      <LostMatchSection
+        v-if="item.mine && !contextMatchId"
+        :item-id="item.id"
+        :published-at="item.createTime"
+        :source-mine="Boolean(item.mine)"
+        @open="openCandidate"
+        @count-change="onMatchCountChange"
+      />
 
       <section class="comments-panel panel">
         <div class="section-head">
@@ -298,6 +393,12 @@ function formatDateTime(value) {
 .detail-head :deep(.el-button.is-link) {
   margin-bottom: 10px;
   color: var(--sp-muted);
+}
+
+.detail-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .detail-grid {
