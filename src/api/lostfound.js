@@ -57,3 +57,20 @@ export async function deleteLostComment(commentId) {
   const response = await request.delete(`/lostfound/comments/${commentId}`)
   return unwrap(response)
 }
+
+/**
+ * 热门推荐（实时热度榜）。
+ *
+ * 后端从 Redis ZSet 直接取 TopN，返回 { items: [{ item, score }], engine, todayEvents }。
+ * engine 是计分引擎标识（redis-zset / memory-fallback），前端据此提示当前是不是降级状态。
+ */
+export async function getHotItems(params = { limit: 6 }) {
+  const response = await request.get('/lostfound/recommend/hot', { params })
+  return unwrap(response)
+}
+
+/** 采集/特征链路自检：今日行为量、引擎类型等 */
+export async function getRecommendStats() {
+  const response = await request.get('/lostfound/recommend/stats')
+  return unwrap(response)
+}

@@ -46,6 +46,16 @@ const delayPending = ref(false)
 let timer = null
 let clockTimer = null
 
+/**
+ * 断流识别阈值：超过 6 秒没有一次成功拉取（约 3 个轮询周期）就判定「数据停更」。
+ * 轮询 2 秒一次，留 3 倍余量，避免一次网络抖动就误报。
+ */
+const STALE_MS = 6000
+const lastSuccessAt = ref(0)
+const lastError = ref('')
+const failCount = ref(0)
+const nowMs = ref(Date.now())
+
 const kpis = computed(() => [
   { label: '累计投递', value: overview.value.published, tone: 'cyan', unit: '条' },
   { label: '累计消费', value: overview.value.consumed, tone: 'green', unit: '条' },
@@ -113,13 +123,52 @@ async function load() {
   loading.value = true
   try {
     overview.value = await getMqOverview()
+    lastSuccessAt.value = Date.now()
+    failCount.value = 0
+    lastError.value = ''
   } catch (err) {
-    // 大屏常驻，失败不弹窗打断展示，只在控制台留痕
-    console.warn('消息队列状态获取失败：', err.message)
+    // 大屏常驻，失败不弹窗打断展示；但「数据已经旧了」必须显式画在屏上，
+    // 否则旧数字会一直被当成实时值——这就是断流静默定格。
+    failCount.value += 1
+    lastError.value = err?.message || '请求失败'
+    console.warn('消息队列状态获取失败：', lastError.value)
   } finally {
     loading.value = false
   }
 }
+
+// ---------- 链路三态：live / degraded / stalled ----------
+const streamAgeMs = computed(() =>
+  lastSuccessAt.value ? Math.max(0, nowMs.value - lastSuccessAt.value) : 0
+)
+
+const streamAgeText = computed(() => {
+  if (!lastSuccessAt.value) return '等待首帧'
+  const seconds = Math.round(streamAgeMs.value / 1000)
+  if (seconds < 1) return '刚刚'
+  if (seconds < 60) return `${seconds} 秒前`
+  return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒前`
+})
+
+const lastSuccessText = computed(() =>
+  lastSuccessAt.value
+    ? new Date(lastSuccessAt.value).toLocaleTimeString('zh-CN', { hour12: false })
+    : '—'
+)
+
+const streamState = computed(() => {
+  if (!overview.value.enabled) return 'off'
+  if (!lastSuccessAt.value) return failCount.value ? 'stalled' : 'connecting'
+  if (failCount.value > 0 && streamAgeMs.value > STALE_MS) return 'stalled'
+  if (failCount.value > 0) return 'degraded'
+  return 'live'
+})
+
+const streamDotClass = computed(() => {
+  if (streamState.value === 'live') return 'ok'
+  if (streamState.value === 'degraded' || streamState.value === 'connecting') return 'warn'
+  return 'bad'
+})
 
 function startTimer() {
   stopTimer()
@@ -154,7 +203,10 @@ async function fireDemo(count) {
 
 function statusText() {
   if (!overview.value.enabled) return '未启用'
-  return overview.value.connected ? '连接正常' : '未连接'
+  if (streamState.value === 'stalled') return '数据断流'
+  if (streamState.value === 'connecting') return '连接中'
+  if (streamState.value === 'degraded') return '重试中'
+  return overview.value.connected ? '连接正常' : 'Broker 未连接'
 }
 
 /** 投递一个 N 秒后执行的演示任务，用来现场看「进桶 → 到期 → 执行」的全过程 */
@@ -179,6 +231,8 @@ onMounted(() => {
   const tick = () => {
     const now = new Date()
     clock.value = now.toLocaleTimeString('zh-CN', { hour12: false })
+    // 时钟同时驱动「数据已停更多久」的文案，秒针走、数据停，两者一眼就能对比出来
+    nowMs.value = now.getTime()
   }
   tick()
   clockTimer = setInterval(tick, 1000)
@@ -193,7 +247,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mq-screen" v-loading="loading">
+  <div class="mq-screen" :class="{ 'is-stalled': streamState === 'stalled' }" v-loading="loading">
     <!-- 顶部标题栏 -->
     <header class="screen-head">
       <div class="head-left">
@@ -204,8 +258,15 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="head-right">
-        <span class="status-dot" :class="{ ok: overview.connected }" />
+        <span class="status-dot" :class="streamDotClass" />
         <span class="status-text">{{ statusText() }}</span>
+        <span class="divider" />
+        <span class="meta" :class="{ 'meta-late': streamState === 'stalled' }">
+          数据 {{ streamAgeText }}
+        </span>
+        <span class="meta" :class="{ 'meta-warn': !overview.connected }">
+          Broker {{ overview.connected ? '已连接' : '未连接' }}
+        </span>
         <span class="divider" />
         <span class="meta">实例 {{ overview.instanceId }}</span>
         <span class="meta">死信队列 {{ overview.deadLetterQueue }}</span>
@@ -218,6 +279,19 @@ onBeforeUnmount(() => {
 
     <div v-if="!overview.enabled" class="screen-alert">
       消息队列当前处于关闭状态（mq.enabled=false），业务走同步链路，大屏无数据可展示。
+    </div>
+
+    <!-- 断流/重试提示：旧数据不会被当成实时值 -->
+    <div
+      v-if="streamState === 'stalled' || streamState === 'degraded'"
+      class="stream-alert"
+      :class="streamState"
+    >
+      <strong>{{ streamState === 'stalled' ? '数据已停更' : '数据拉取异常，正在重试' }}</strong>
+      <span class="stream-alert-detail">
+        最后成功 {{ lastSuccessText }}（{{ streamAgeText }}）· 连续失败 {{ failCount }} 次 · {{ lastError }}
+      </span>
+      <button class="ghost-btn" @click="load">立即重试</button>
     </div>
 
     <!-- KPI -->
@@ -418,9 +492,10 @@ onBeforeUnmount(() => {
     radial-gradient(900px 420px at 85% 10%, rgba(167, 139, 250, 0.16), transparent 60%),
     var(--bg);
   border-radius: 14px;
-  padding: 20px 22px 24px;
+  padding: clamp(14px, 1.15vw, 32px);
   color: #dbe6ff;
-  min-height: 640px;
+  /* 1080p 投屏铺满一屏，2K/4K 不空旷，笔电窗口不出现半屏空白 */
+  min-height: clamp(560px, 72vh, 1200px);
 }
 
 .screen-head {
@@ -455,7 +530,7 @@ onBeforeUnmount(() => {
 
 .head-left h1 {
   margin: 0;
-  font-size: 19px;
+  font-size: clamp(18px, 1.15vw, 30px);
   letter-spacing: 1px;
   color: #eaf2ff;
 }
@@ -489,6 +564,23 @@ onBeforeUnmount(() => {
   animation: breathe 1.8s ease-in-out infinite;
 }
 
+/* 重试中：黄色慢闪；断流：红色快闪——投屏远看也能分清「在重试」和「已经断了」 */
+.status-dot.warn {
+  background: var(--amber);
+  box-shadow: 0 0 9px var(--amber);
+  animation: breathe 1.4s ease-in-out infinite;
+}
+
+.status-dot.bad {
+  background: var(--rose);
+  box-shadow: 0 0 12px var(--rose);
+  animation: alarm 0.9s steps(2, start) infinite;
+}
+
+@keyframes alarm {
+  50% { opacity: 0.15; }
+}
+
 @keyframes breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
@@ -503,7 +595,7 @@ onBeforeUnmount(() => {
 .clock {
   font-family: 'Consolas', 'Menlo', monospace;
   color: var(--cyan);
-  font-size: 14px;
+  font-size: clamp(13px, 0.9vw, 24px);
   letter-spacing: 1px;
 }
 
@@ -538,6 +630,52 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(251, 191, 36, 0.35);
 }
 
+/* ---------- 断流提示 ---------- */
+.meta-late { color: var(--rose); }
+.meta-warn { color: var(--rose); }
+
+.stream-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #ffe4e6;
+  background: rgba(251, 113, 133, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.42);
+}
+
+.stream-alert.degraded {
+  color: #ffe0b2;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.stream-alert strong {
+  letter-spacing: 0.5px;
+}
+
+.stream-alert-detail {
+  color: rgba(255, 228, 230, 0.75);
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 12px;
+}
+
+.stream-alert .ghost-btn { margin-left: auto; }
+
+/* 断流时把数字整体压暗：不给「旧数据冒充实时」留视觉误导 */
+.mq-screen.is-stalled .kpi-row,
+.mq-screen.is-stalled .screen-grid,
+.mq-screen.is-stalled .delay-card,
+.mq-screen.is-stalled .stream-card {
+  opacity: 0.35;
+  filter: grayscale(0.45);
+  transition: opacity 0.3s ease, filter 0.3s ease;
+}
+
 .kpi-row {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -569,7 +707,7 @@ onBeforeUnmount(() => {
 
 .kpi-value {
   margin-top: 6px;
-  font-size: 24px;
+  font-size: clamp(22px, 1.45vw, 40px);
   font-weight: 700;
   font-family: 'Consolas', 'Menlo', monospace;
   color: #f2f7ff;
@@ -722,7 +860,7 @@ onBeforeUnmount(() => {
 
 .chart {
   width: 100%;
-  height: 220px;
+  height: clamp(180px, 15vh, 340px);
   display: block;
 }
 
@@ -888,7 +1026,7 @@ onBeforeUnmount(() => {
 
 .bucket-bar {
   width: 100%;
-  height: 92px;
+  height: clamp(70px, 8vh, 150px);
   border-radius: 6px;
   background: rgba(96, 165, 250, 0.1);
   border: 1px solid rgba(80, 120, 200, 0.18);
@@ -942,10 +1080,46 @@ onBeforeUnmount(() => {
   color: rgba(148, 176, 230, 0.55);
 }
 
+/* ---------- 投屏适配 ----------
+   默认值按 1080p（1920×1080）调好，字号/留白用 clamp 跟随视口；
+   下面逐档收口：2K/4K 放大留白，1440 笔电压成两列，1024 以下单列。
+   目的是「任何一档投出去都不出现横向滚动和错位」，
+   而不是只保证开发机那一个宽度好看。 */
+@media (min-width: 2200px) {
+  .kpi-row { gap: 16px; }
+  .screen-grid { gap: 16px; }
+  .panel-card { padding: 16px 18px 18px; }
+  .stream-row { font-size: 13px; }
+  .node-text { font-size: 12px; }
+}
+
+@media (max-width: 1440px) {
+  .screen-grid { grid-template-columns: 1fr 1fr; }
+  .screen-grid .panel-card.wide { grid-column: span 2; }
+}
+
 @media (max-width: 1280px) {
   .kpi-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .screen-grid { grid-template-columns: 1fr; }
+  .screen-grid .panel-card.wide { grid-column: auto; }
   .delay-body { grid-template-columns: 1fr; }
   .delay-meta { border-left: none; padding-left: 0; }
+}
+
+@media (max-width: 960px) {
+  .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .head-right { gap: 8px; }
+  /* 小窗口不重排表格列（重排会让「耗时/说明」错位），改为整表横向滚动 */
+  .stream-body { overflow-x: auto; }
+  .stream-row { min-width: 640px; }
+}
+
+/* 投屏常亮的动态元素降级：系统开启「减少动态效果」时停掉呼吸/告警闪烁 */
+@media (prefers-reduced-motion: reduce) {
+  .status-dot.ok,
+  .status-dot.warn,
+  .status-dot.bad { animation: none; }
+  .bucket-bar span,
+  .depth-fill { transition: none; }
 }
 </style>
