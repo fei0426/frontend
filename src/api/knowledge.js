@@ -36,6 +36,10 @@ export function updateKnowledgeDocument(id, formData) {
   return request.put(`/v1/knowledge/documents/${id}`, formData).then(unwrap)
 }
 
+export function downloadKnowledgeDocument(id) {
+  return request.get(`/v1/knowledge/documents/${id}/download`, { responseType: 'blob' })
+}
+
 export function publishKnowledgeDocument(id) {
   return request.post(`/v1/knowledge/documents/${id}/publish`).then(unwrap)
 }

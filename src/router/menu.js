@@ -23,6 +23,7 @@ export const menuTree = [
     children: [
       item('/card', 'card', () => import('../views/CardView.vue'), '一卡通', 'campus:card:list', 'credit-card'),
       item('/library', 'library', () => import('../views/LibraryView.vue'), '图书馆', 'campus:library:list', 'reading'),
+      item('/resources', 'resources', () => import('../views/KnowledgeDownloadView.vue'), '学习资料', 'qa:knowledge:list', 'download'),
       item('/schedule', 'schedule', () => import('../views/ScheduleView.vue'), '日程课表', 'campus:schedule:list', 'calendar')
     ]
   },

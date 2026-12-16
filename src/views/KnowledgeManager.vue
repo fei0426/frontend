@@ -7,6 +7,7 @@ import { Delete, Edit, Plus, Search, Upload, View } from '@element-plus/icons-vu
 import {
   createKnowledgeDocument,
   deleteKnowledgeDocument,
+  downloadKnowledgeDocument,
   getKnowledgeDocument,
   knowledgeCategories,
   knowledgeStatuses,
@@ -183,6 +184,22 @@ async function submitForm() {
   }
 }
 
+async function downloadFile(row) {
+  try {
+    const blob = await downloadKnowledgeDocument(row.id)
+    const url = window.URL.createObjectURL(new Blob([blob]))
+    const link = window.document.createElement('a')
+    link.href = url
+    link.download = row.fileName || `knowledge-${row.id}`
+    window.document.body.appendChild(link)
+    link.click()
+    window.document.body.removeChild(link)
+    window.URL.revokeObjectURL(url)
+  } catch (error) {
+    ElMessage.error(error.message || '下载失败')
+  }
+}
+
 async function publish(document) {
   try {
     await publishKnowledgeDocument(document.id)
@@ -291,7 +308,25 @@ function statusType(statusCode) {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="source" label="来源" min-width="160" show-overflow-tooltip />
+        <el-table-column label="附件" min-width="180">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.fileName"
+              link
+              type="primary"
+              @click="downloadFile(row)"
+            >
+              {{ row.fileName }}
+            </el-button>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="source" label="来源" min-width="150" show-overflow-tooltip />
+        <el-table-column label="上传人" width="110">
+          <template #default="{ row }">
+            {{ row.uploaderName || '—' }}
+          </template>
+        </el-table-column>
         <el-table-column prop="updateTime" label="更新时间" width="170" show-overflow-tooltip />
         <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
@@ -402,11 +437,11 @@ function statusType(statusCode) {
             v-model:file-list="uploadFiles"
             :auto-upload="false"
             :limit="1"
-            accept=".txt,.md"
+            accept=".txt,.md,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.zip,.rar,.7z"
           >
-            <el-button :icon="Upload">选择 TXT / Markdown</el-button>
+            <el-button :icon="Upload">选择资料文件</el-button>
           </el-upload>
-          <span class="form-hint">最大 2 MB；文件内容仅在正文为空时使用</span>
+          <span class="form-hint">最大 100 MB；TXT / Markdown 会自动作为正文入切片，其他类型作为附件供下载</span>
         </el-form-item>
         <el-form-item label="正文" prop="content">
           <el-input
