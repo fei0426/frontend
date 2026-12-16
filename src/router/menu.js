@@ -40,11 +40,11 @@ export const menuTree = [
   },
   {
     key: 'file',
-    title: '文件中心',
+    title: '我的文件',
     icon: 'upload-filled',
     children: [
-      item('/files/upload', 'file-upload', () => import('../views/FileUploadView.vue'), '文件上传', 'file:storage:upload', 'upload-filled'),
-      item('/files/download', 'file-download', () => import('../views/FileDownloadView.vue'), '文件下载', 'file:storage:download', 'download')
+      item('/files/upload', 'file-upload', () => import('../views/FileUploadView.vue'), '上传文件', 'file:storage:upload', 'upload-filled'),
+      item('/files/download', 'file-download', () => import('../views/FileDownloadView.vue'), '文件列表', 'file:storage:download', 'download')
     ]
   },
   item('/lostfound', 'lostfound', () => import('../views/LostFoundView.vue'), '失物招领', 'lost:item:list', 'search'),

@@ -186,7 +186,7 @@ async function uploadBigAsSmall(file) {
       fileUrl: item.fileUrl
     }
     fileProgress.value = 100
-    ElMessage.success('文件不超过一个分片，已通过小文件接口上传成功')
+    ElMessage.success('上传成功，已保存到"我的文件"')
   } catch (err) {
     ElMessage.error(err.message || '上传失败')
   } finally {
@@ -263,7 +263,7 @@ async function doMergeSync() {
       fileUrl: res.fileUrl
     }
     fileProgress.value = 100
-    ElMessage.success('分片全部到齐，后端合并成功')
+    ElMessage.success('上传成功，已保存到"我的文件"')
   } catch (err) {
     ElMessage.error(err.message || '合并失败')
   } finally {
@@ -339,8 +339,8 @@ async function startSmall() {
   <PageContainer :loading="loading" skeleton="table">
     <div class="page-head">
       <div>
-        <h2 class="page-title">文件上传</h2>
-        <p class="page-desc">大文件切片上传、坏片重传；小文件批量上传。</p>
+        <h2 class="page-title">上传到我的文件</h2>
+        <p class="page-desc">上传后文件会出现在"我的文件"里，可随时下载或删除；大文件自动分片，支持断点续传。</p>
       </div>
     </div>
 
