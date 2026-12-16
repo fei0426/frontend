@@ -144,3 +144,9 @@ export async function listFiles() {
   const res = await request.get('/file/list')
   return unwrap(res) || []
 }
+
+// 删除"我的文件"中的文件（后端只允许删自己上传的）
+export async function deleteFile(id) {
+  const res = await request.delete(`/file/${id}`)
+  return unwrap(res)
+}
