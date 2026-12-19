@@ -41,10 +41,16 @@ const overview = ref({
 const loading = ref(false)
 const clock = ref('')
 const autoRefresh = ref(true)
+// 断流检测：连续失败次数 > 0 即视为数据断流，画面停留在最后一次成功拉到的快照上，
+// 必须在界面上明示「已过期」，不能让大屏静默定格却看起来还像实时数据。
+const failStreak = ref(0)
+const lastSuccessAt = ref('')
+const stale = computed(() => failStreak.value > 0)
 const demoPending = ref(false)
 const delayPending = ref(false)
 let timer = null
 let clockTimer = null
+let firstLoaded = false
 
 const kpis = computed(() => [
   { label: '累计投递', value: overview.value.published, tone: 'cyan', unit: '条' },
@@ -110,13 +116,18 @@ const peakRate = computed(() =>
 
 // ---------- 数据加载 ----------
 async function load() {
-  loading.value = true
+  // 只有首次加载显示遮罩；2 秒一次的轮询静默刷新，避免遮罩反复闪烁（视觉上的「动画重播」）
+  if (!firstLoaded) loading.value = true
   try {
     overview.value = await getMqOverview()
+    failStreak.value = 0
+    lastSuccessAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
   } catch (err) {
-    // 大屏常驻，失败不弹窗打断展示，只在控制台留痕
-    console.warn('消息队列状态获取失败：', err.message)
+    // 大屏常驻，失败不弹窗打断展示；但必须累计失败次数并在画面上提示断流
+    failStreak.value += 1
+    console.warn(`消息队列状态获取失败（连续第 ${failStreak.value} 次）：`, err.message)
   } finally {
+    firstLoaded = true
     loading.value = false
   }
 }
@@ -153,6 +164,7 @@ async function fireDemo(count) {
 }
 
 function statusText() {
+  if (stale.value) return '数据断流'
   if (!overview.value.enabled) return '未启用'
   return overview.value.connected ? '连接正常' : '未连接'
 }
@@ -204,17 +216,25 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="head-right">
-        <span class="status-dot" :class="{ ok: overview.connected }" />
+        <span class="status-dot" :class="{ ok: overview.connected && !stale }" />
         <span class="status-text">{{ statusText() }}</span>
         <span class="divider" />
         <span class="meta">实例 {{ overview.instanceId }}</span>
         <span class="meta">死信队列 {{ overview.deadLetterQueue }}</span>
+        <span class="meta">最后更新 {{ lastSuccessAt || '—' }}</span>
         <span class="clock">{{ clock }}</span>
         <button class="ghost-btn" @click="toggleAuto">
           {{ autoRefresh ? '暂停刷新' : '自动刷新' }}
         </button>
       </div>
     </header>
+
+    <div v-if="stale" class="screen-alert stale-alert">
+      数据断流：已连续 {{ failStreak }} 次未取到后端数据，当前画面是 {{
+        lastSuccessAt || '启动以来从未成功'
+      }} 的快照，可能已过期，不代表实时状态。
+      <button class="ghost-btn" @click="load()">立即重试</button>
+    </div>
 
     <div v-if="!overview.enabled" class="screen-alert">
       消息队列当前处于关闭状态（mq.enabled=false），业务走同步链路，大屏无数据可展示。
@@ -536,6 +556,21 @@ onBeforeUnmount(() => {
   color: #ffe0b2;
   background: rgba(251, 191, 36, 0.12);
   border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+/* 断流提示：红色高对比，一眼能看出画面已经不是实时数据 */
+.stale-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: #ffd5db;
+  background: rgba(251, 113, 133, 0.16);
+  border-color: rgba(251, 113, 133, 0.55);
+}
+
+.head-right .meta {
+  color: rgba(190, 208, 245, 0.62);
 }
 
 .kpi-row {
