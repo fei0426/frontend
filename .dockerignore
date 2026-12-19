@@ -1,0 +1,9 @@
+# 构建镜像时排除本地产物，避免把宿主机的 node_modules 拷进 Linux 容器
+# （宿主机装的 esbuild/rollup 二进制与容器平台不匹配，会直接导致 vite build 失败）
+node_modules
+dist
+coverage
+.idea
+.git
+.gitignore
+*.log
