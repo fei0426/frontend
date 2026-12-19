@@ -233,14 +233,24 @@ async function sendChunk({ blob, index }, attempt = 0) {
   }
 }
 
+async function retransmitFailedChunks() {
+  const list = [...new Set(failedChunks.value)].filter((index) => chunks[index])
+  failedChunks.value = []
+  list.forEach((index) => {
+    // 合并阶段发现坏片时，该分片此前已计入完成数，重传前先撤回计数
+    if (chunkBytes.get(index) === chunks[index].size) chunkDone.value--
+    chunkBytes.set(index, 0)
+  })
+  refreshProgress()
+  await runPool(list.map((index) => ({ blob: chunks[index], index })))
+  return failedChunks.value.length === 0
+}
+
 // 只重传失败的那几片，成功的不再重复上传
 async function retransmit() {
-  if (!uploadId) return
-  const list = failedChunks.value.slice()
-  failedChunks.value = []
+  if (!uploadId || uploading.value || !failedChunks.value.length) return
   uploading.value = true
-  await runPool(list.map((index) => ({ blob: chunks[index], index })))
-  if (failedChunks.value.length) {
+  if (!(await retransmitFailedChunks())) {
     uploading.value = false
     return ElMessage.error('仍有分片上传失败，请再试一次')
   }
@@ -251,21 +261,52 @@ async function doMerge() {
   await doMergeSync()
 }
 
-// 同步合并（原有逻辑）
+// 同步合并；服务端合并校验发现坏片时，只重传对应分片后重新合并
 async function doMergeSync() {
+  let mergeRetries = 0
   try {
-    const res = await mergeUpload({ uploadId })
-    mergeResult.value = {
-      fileName: res.fileName,
-      fileSize: res.fileSize,
-      storageBackend: res.storageBackend,
-      storageKey: res.storageKey,
-      fileUrl: res.fileUrl
+    while (true) {
+      try {
+        const res = await mergeUpload({ uploadId })
+        mergeResult.value = {
+          fileName: res.fileName,
+          fileSize: res.fileSize,
+          storageBackend: res.storageBackend,
+          storageKey: res.storageKey,
+          fileUrl: res.fileUrl
+        }
+        failedChunks.value = []
+        fileProgress.value = 100
+        ElMessage.success('上传成功，已保存到"我的文件"')
+        return
+      } catch (err) {
+        const responseChunks = err.response?.data?.data?.failedChunks
+        const mergeFailedChunks =
+          err.response?.status === 409 && Array.isArray(responseChunks)
+            ? [...new Set(responseChunks)].filter((index) => Number.isInteger(index) && chunks[index])
+            : []
+
+        if (!mergeFailedChunks.length) {
+          ElMessage.error(err.response?.data?.message || err.message || '合并失败')
+          return
+        }
+
+        failedChunks.value = mergeFailedChunks
+        if (mergeRetries >= MAX_RETRY) {
+          ElMessage.error('合并后仍检测到坏片，可点击“重传失败分片”手动重试')
+          return
+        }
+
+        mergeRetries++
+        ElMessage.warning(
+          `合并校验发现 ${mergeFailedChunks.length} 个坏片，自动重传（${mergeRetries}/${MAX_RETRY}）`
+        )
+        if (!(await retransmitFailedChunks())) {
+          ElMessage.error('坏片重传失败，可点击“重传失败分片”手动重试')
+          return
+        }
+      }
     }
-    fileProgress.value = 100
-    ElMessage.success('上传成功，已保存到"我的文件"')
-  } catch (err) {
-    ElMessage.error(err.message || '合并失败')
   } finally {
     uploading.value = false
   }

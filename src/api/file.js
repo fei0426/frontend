@@ -46,9 +46,9 @@ export async function uploadChunk({ uploadId, index, chunkMd5, blob, onProgress,
   return unwrap(res)
 }
 
-// 分片全部到齐后合并（同步）
+// 分片全部到齐后合并（同步），合并需读取全部分片，超时与 Nginx 的 300 秒代理超时一致
 export async function mergeUpload({ uploadId }) {
-  const res = await request.post('/file/merge', { uploadId })
+  const res = await request.post('/file/merge', { uploadId }, { timeout: 300000 })
   return unwrap(res)
 }
 
