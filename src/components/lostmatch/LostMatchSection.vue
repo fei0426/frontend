@@ -91,6 +91,22 @@ async function fetchMatches({ manual = false } = {}) {
 
     cache.set(String(props.itemId), { ts: Date.now(), matches: matches.value, status: status.value })
 
+    /*
+     * 手动刷新时给出明确反馈：
+     * - READY：数量大于 0 才可能进入这里；
+     * - NO_MATCH：匹配已完成，但没有达到分类推荐阈值的候选；
+     * - PENDING：模型还在生成向量。
+     */
+    if (manual) {
+      if (status.value === 'READY') {
+        ElMessage.success(`刷新完成，找到 ${matches.value.length} 条相似物品`)
+      } else if (status.value === 'NO_MATCH') {
+        ElMessage.info('刷新完成，暂未发现达到相似度阈值的物品')
+      } else if (status.value === 'PENDING') {
+        ElMessage.info('模型仍在匹配，请稍候')
+      }
+    }
+
     // 还在生成向量：5 秒后补拉，最多 3 次
     if (status.value === 'PENDING' && pollCount < 3) {
       pollCount += 1
@@ -101,6 +117,7 @@ async function fetchMatches({ manual = false } = {}) {
     if (destroyFlag) return
     status.value = 'FAILED'
     emit('count-change', 0)
+    if (manual) ElMessage.warning('匹配服务暂时不可用，请稍后再试')
   } finally {
     refreshing.value = false
   }
@@ -109,6 +126,10 @@ async function fetchMatches({ manual = false } = {}) {
 function refresh() {
   pollCount = 0
   cache.delete(String(props.itemId))
+  // 空状态下手动刷新先切回骨架屏，避免接口返回很快时看起来“点击没反应”
+  if (!matches.value.length || status.value === 'FAILED') {
+    status.value = 'LOADING'
+  }
   fetchMatches({ manual: true })
 }
 

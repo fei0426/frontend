@@ -65,20 +65,34 @@ function normalizeMatch(raw = {}) {
   }
 }
 
+/**
+ * 把后端匹配状态转换成前端展示状态。
+ *
+ * 后端的 READY 表示“向量和匹配计算已经完成”，不代表一定存在高/推荐置信度候选。
+ * 当 READY 且结果数为 0 时，应该进入 NO_MATCH 正常空状态，不能落入异常分支。
+ */
+export function resolveMatchingStatus(serverStatus, matches = []) {
+  const count = Array.isArray(matches) ? matches.length : 0
+  if (serverStatus === 'READY' && count === 0) return 'NO_MATCH'
+  if (serverStatus) return serverStatus
+  return count ? 'READY' : null
+}
+
 function normalizeMatchList(data) {
   // 兼容两种返回：直接的数组，或 { matchingStatus, matches: [] }
   if (Array.isArray(data)) {
+    const matches = data.map(normalizeMatch)
     return {
       // 数组返回无法表达「还在匹配中」，空结果交给组件按发布时间推断，
       // 这里不能直接定成 NO_MATCH，否则骨架屏永远不出现
-      matchingStatus: data.length ? 'READY' : null,
-      matches: data.map(normalizeMatch)
+      matchingStatus: resolveMatchingStatus(null, matches),
+      matches
     }
   }
   const matches = (data?.matches || []).map(normalizeMatch)
   return {
     sourceItemId: data?.sourceItemId,
-    matchingStatus: data?.matchingStatus || (matches.length ? 'READY' : null),
+    matchingStatus: resolveMatchingStatus(data?.matchingStatus, matches),
     matches
   }
 }
