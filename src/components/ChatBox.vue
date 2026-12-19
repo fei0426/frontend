@@ -2,7 +2,7 @@
 import { nextTick, ref } from 'vue'
 import { ChatDotRound, Promotion, User } from '@element-plus/icons-vue'
 
-import request from '../api/request'
+import { chatQa } from '../api/qa'
 
 const messages = ref([
   {
@@ -42,14 +42,10 @@ async function sendMessage(prefill) {
   await scrollToBottom()
 
   try {
-    const res = await request.post('/chat', {
+    const data = await chatQa({
       query: text,
       sessionId: sessionId.value || undefined
     })
-    if (!res || res.code !== 1) {
-      throw new Error(res?.message || '问答服务返回异常')
-    }
-    const data = res.data || {}
     sessionId.value = data.sessionNo || sessionId.value
     messages.value.push({
       role: 'assistant',

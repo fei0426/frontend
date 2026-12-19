@@ -22,12 +22,15 @@ import {
 import {
   claimLostItem,
   createLostItem,
+  deleteLostItem,
+  getHotItems,
   listLostItems,
   lostCategoryOptions
 } from '../api/lostfound'
 import { useAuthStore } from '../stores/auth'
 import { useLostChatStore } from '../stores/lostChat'
 import LostChatWidget from '../components/LostChatWidget.vue'
+import { track, trackSearch } from '../utils/behavior'
 
 // 发布弹窗里的重组件按需加载：date-picker（含 dayjs）/ upload 只在弹窗里用，
 // 首屏不再为它们付出下载与解析成本；样式随组件一起按需加载。
@@ -56,6 +59,20 @@ const size = ref(12)
 const dialogVisible = ref(false)
 const submitting = ref(false)
 const uploadFiles = ref([])
+const deletingId = ref(null)
+
+// ---------- 实时热门（后端 Redis 热度榜） ----------
+const hotItems = ref([])
+const hotLoading = ref(false)
+const hotEngine = ref('')
+const hotTodayEvents = ref(0)
+const hotUpdatedAt = ref(0)
+
+const hotUpdatedText = computed(() => {
+  if (!hotUpdatedAt.value) return ''
+  const seconds = Math.max(0, Math.round((Date.now() - hotUpdatedAt.value) / 1000))
+  return seconds < 1 ? '刚刚更新' : `${seconds} 秒前更新`
+})
 
 const categoryIcons = {
   1: Postcard,
@@ -86,9 +103,31 @@ watch([activeTab, categoryCode, place], () => {
 
 onMounted(() => {
   fetchList()
+  loadHot()
   // 进入失物招领页先取一次未读，右下角悬浮入口角标才有初始值
   chat.loadUnread()
 })
+
+/**
+ * 拉取热门推荐。
+ *
+ * <p>失败只记日志：推荐位是「锦上添花」，接口挂了不该把整页打成错误态——
+ * 这与列表接口的失败处理刻意不同。</p>
+ */
+async function loadHot() {
+  hotLoading.value = true
+  try {
+    const data = await getHotItems({ limit: 6 })
+    hotItems.value = data.items || []
+    hotEngine.value = data.engine || ''
+    hotTodayEvents.value = data.todayEvents || 0
+    hotUpdatedAt.value = Date.now()
+  } catch (error) {
+    console.warn('热门推荐加载失败：', error.message)
+  } finally {
+    hotLoading.value = false
+  }
+}
 
 async function fetchList() {
   loading.value = true
@@ -112,6 +151,8 @@ async function fetchList() {
 
 function search() {
   page.value = 1
+  // 搜索词是服务端拿不到的信息：后端只知道「有人搜了」，不知道搜了什么
+  trackSearch(keyword.value)
   fetchList()
 }
 
@@ -123,7 +164,10 @@ function resetFilters() {
   fetchList()
 }
 
-function openDetail(item) {
+function openDetail(item, from = 'list') {
+  // 点击是「从列表/热榜进入」的意图信号，与详情页加载产生的 view 是两个漏斗阶段；
+  // from 写进 ext，便于分析推荐位到底有没有带来流量。
+  track('click', { targetId: item.id, ext: JSON.stringify({ from }) })
   router.push(`/lostfound/${item.id}`)
 }
 
@@ -208,6 +252,34 @@ async function handleClaim(item) {
     ElMessage.error(error.message)
   }
 }
+
+async function handleDelete(item) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除“${item.title}”吗？删除后将不再显示在失物招领列表中。`,
+      '删除信息',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  deletingId.value = item.id
+  try {
+    await deleteLostItem(item.id)
+    items.value = items.value.filter((row) => row.id !== item.id)
+    total.value = Math.max(0, total.value - 1)
+    ElMessage.success('信息已删除')
+  } catch (error) {
+    ElMessage.error(error.message || '删除失败')
+  } finally {
+    deletingId.value = null
+  }
+}
 </script>
 
 <template>
@@ -264,6 +336,34 @@ async function handleClaim(item) {
         </div>
       </div>
 
+      <!-- 实时热门：分数来自行为事件的加权累加，写入即生效，刷新就能看到排序变化 -->
+      <section v-if="hotItems.length || hotLoading" class="lf-hot">
+        <div class="lf-hot-head">
+          <span class="lf-hot-title">实时热门</span>
+          <span class="lf-hot-meta">
+            {{ hotEngine === 'redis-zset' ? 'Redis 热度榜' : '本地降级计分' }}
+            <template v-if="hotUpdatedText">· {{ hotUpdatedText }}</template>
+            <template v-if="hotTodayEvents">· 今日 {{ hotTodayEvents }} 次行为</template>
+          </span>
+          <button type="button" class="lf-hot-refresh" :disabled="hotLoading" @click="loadHot">
+            {{ hotLoading ? '刷新中…' : '刷新' }}
+          </button>
+        </div>
+        <ol class="lf-hot-list">
+          <li
+            v-for="(hot, index) in hotItems"
+            :key="hot.item.id"
+            class="lf-hot-item"
+            @click="openDetail(hot.item, 'hot')"
+          >
+            <span class="lf-hot-rank" :class="`rank-${index + 1}`">{{ index + 1 }}</span>
+            <span class="lf-hot-name">{{ hot.item.title }}</span>
+            <span class="lf-hot-cat">{{ hot.item.categoryName }}</span>
+            <span class="lf-hot-score">{{ hot.score.toFixed(1) }}</span>
+          </li>
+        </ol>
+      </section>
+
       <div v-loading="loading">
         <el-empty v-if="!loading && !items.length" description="暂时没有相关信息" />
 
@@ -292,6 +392,11 @@ async function handleClaim(item) {
               <span class="lf-status" :class="statusClass(item.status)">
                 {{ item.statusName }}
               </span>
+
+              <!-- 浏览数是热度特征的最直观来源，放在封面上让「热度从哪来」一眼可见 -->
+              <span class="lf-views">
+                <el-icon><View /></el-icon>{{ item.viewCount }}
+              </span>
             </div>
 
             <div class="lf-card-body">
@@ -312,6 +417,16 @@ async function handleClaim(item) {
               <div class="lf-card-foot">
                 <span>发布者：{{ item.publisher }}</span>
                 <span class="lf-foot-right">
+                  <el-button
+                    v-if="item.mine"
+                    link
+                    type="danger"
+                    size="small"
+                    :loading="deletingId === item.id"
+                    @click.stop="handleDelete(item)"
+                  >
+                    删除
+                  </el-button>
                   <el-button
                     v-if="item.mine && item.status === 1"
                     link
@@ -461,6 +576,121 @@ async function handleClaim(item) {
 
 .lf-select {
   width: 150px;
+}
+
+/* ---------- 实时热门 ---------- */
+.lf-hot {
+  margin-bottom: 18px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--sp-border);
+  border-radius: 12px;
+  background: var(--sp-surface-soft);
+}
+
+.lf-hot-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.lf-hot-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--sp-ink);
+}
+
+.lf-hot-meta {
+  font-size: 11px;
+  color: var(--sp-faint);
+}
+
+.lf-hot-refresh {
+  margin-left: auto;
+  padding: 2px 10px;
+  border: 1px solid var(--sp-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sp-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease;
+}
+
+.lf-hot-refresh:hover:not(:disabled) {
+  border-color: var(--sp-primary);
+  color: var(--sp-primary-strong);
+}
+
+.lf-hot-refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.lf-hot-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lf-hot-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.lf-hot-item:hover .lf-hot-name {
+  color: var(--sp-primary-strong);
+}
+
+.lf-hot-rank {
+  flex: 0 0 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: var(--sp-sage);
+  color: var(--sp-primary-strong);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.lf-hot-rank.rank-1 { background: #f7ead4; color: #8f5d24; }
+.lf-hot-rank.rank-2 { background: #e7e1ed; color: #5a476e; }
+.lf-hot-rank.rank-3 { background: #eee4ce; color: #8a6420; }
+
+.lf-hot-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sp-text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lf-hot-cat {
+  font-size: 10px;
+  color: var(--sp-faint);
+}
+
+.lf-hot-score {
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sp-primary-strong);
+}
+
+@media (max-width: 960px) {
+  .lf-hot-list {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .lf-grid {

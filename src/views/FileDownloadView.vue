@@ -1,8 +1,10 @@
 <script setup>
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { listFiles, downloadRange } from '../api/file'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import { listFiles, downloadRange, deleteFile } from '../api/file'
 import PageContainer from '../components/PageContainer.vue'
+import { calcBlobSha256, normalizeDigest } from '../utils/fileDigest'
 
 const DOWNLOAD_CHUNK = 2 * 1024 * 1024 // 每段 2MB
 
@@ -11,6 +13,25 @@ const loading = ref(false)
 const tasks = ref([])
 const parts = new Map() // 每个文件已下载完成的分段 Blob
 const controllers = new Map() // 用于暂停当前请求
+
+async function removeFile(file) {
+  try {
+    await ElMessageBox.confirm(`确定删除「${file.name}」吗？删除后无法恢复。`, '删除文件', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await deleteFile(file.id)
+    ElMessage.success('已删除')
+    load()
+  } catch (err) {
+    ElMessage.error(err.message || '删除失败')
+  }
+}
 
 function formatSize(bytes) {
   if (!bytes && bytes !== 0) return '-'
@@ -62,7 +83,8 @@ function startDownload(file) {
     size: file.size,
     received: 0,
     progress: 0,
-    status: '下载中'
+    status: '下载中',
+    expectedSha256: normalizeDigest(file.fileSha256)
   })
   parts.set(file.id, [])
   tasks.value.push(task)
@@ -82,14 +104,47 @@ async function runTask(task) {
     while (task.received < task.size) {
       const start = task.received
       const end = Math.min(start + DOWNLOAD_CHUNK - 1, task.size - 1)
-      const { blob, status } = await downloadRange(task.id, start, end, controller.signal)
+      const { blob, status, sha256 } = await downloadRange(task.id, start, end, controller.signal)
       // 带了 Range 却不是 206，说明服务端没按范围返回，拼接会出错
       if (start > 0 && status !== 206) throw new Error('服务端未按 Range 返回，无法续传')
+
+      /*
+       * 服务端在每个下载响应头中都返回整文件 SHA-256。
+       * 列表已有的摘要与响应头不一致时立即失败，防止缓存旧文件信息后错误拼接。
+       */
+      const responseSha256 = normalizeDigest(sha256)
+      if (responseSha256) {
+        if (task.expectedSha256 && task.expectedSha256 !== responseSha256) {
+          throw new Error('文件列表摘要与下载响应不一致')
+        }
+        task.expectedSha256 = responseSha256
+      }
+
       list.push(blob)
       task.received += blob.size
       task.progress = Math.min(100, Math.round((task.received / task.size) * 100))
     }
-    saveBlob(task)
+
+    if (task.received !== task.size) {
+      throw new Error('下载字节数与文件大小不一致')
+    }
+    if (!task.expectedSha256) {
+      throw new Error('服务端未提供 SHA-256，无法完成完整性校验')
+    }
+
+    const completeBlob = new Blob(list)
+    if (completeBlob.size !== task.size) {
+      throw new Error('重组后的文件大小不正确')
+    }
+
+    // 所有分段下载完、保存到本地之前，必须先核对完整文件 SHA-256。
+    task.status = '校验中'
+    const actualSha256 = await calcBlobSha256(completeBlob)
+    if (normalizeDigest(actualSha256) !== task.expectedSha256) {
+      throw new Error('文件 SHA-256 校验失败，下载内容可能已损坏')
+    }
+
+    saveBlob(task, completeBlob)
     task.progress = 100
     task.status = '完成'
   } catch (err) {
@@ -113,8 +168,7 @@ function resume(task) {
   runTask(task)
 }
 
-function saveBlob(task) {
-  const blob = new Blob(parts.get(task.id) || [])
+function saveBlob(task, blob) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -139,8 +193,8 @@ function removeTask(task) {
 
 <template>
   <PageContainer
-    title="文件下载"
-    subtitle="Range 分块下载、暂停后继续、多文件并发。"
+    title="我的文件"
+    subtitle="只显示你上传的文件；支持分段下载、暂停后继续，也可以删除。"
     :loading="loading"
     skeleton="table"
     :skeleton-rows="5"
@@ -148,10 +202,15 @@ function removeTask(task) {
     <template #actions>
       <el-button :loading="loading" @click="load">刷新列表</el-button>
       <el-button type="primary" @click="startAll">批量下载全部</el-button>
+      <router-link to="/files/upload"><el-button>去上传</el-button></router-link>
     </template>
 
     <div class="panel" style="margin-bottom: 16px">
-      <el-table :data="files" v-loading="loading" empty-text="暂无文件">
+      <el-table
+        :data="files"
+        v-loading="loading"
+        empty-text="还没有文件，点右上角「去上传」传一个吧"
+      >
         <el-table-column prop="name" label="文件名" />
         <el-table-column label="大小" width="120">
           <template #default="{ row }">{{ formatSize(row.size) }}</template>
@@ -159,9 +218,10 @@ function removeTask(task) {
         <el-table-column label="上传时间" width="200">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="190">
           <template #default="{ row }">
             <el-button size="small" type="primary" @click="startDownload(row)">下载</el-button>
+            <el-button size="small" type="danger" plain @click="removeFile(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>

@@ -18,23 +18,40 @@ function unwrap(res) {
  * 初始化上传：服务端返回 uploadId、最终采用的 chunkSize 与已存在的分片列表，
  * 断点续传（刷新后重新 init 仍是同一个 uploadId）就靠 uploadedChunks 判断。
  */
-export async function initUpload({ fileName, fileSize, fileMd5, chunkSize, totalChunks }) {
+export async function initUpload({
+  fileName,
+  fileSize,
+  fileMd5,
+  fileSha256,
+  chunkSize,
+  totalChunks
+}) {
   const res = await request.post('/file/init', {
     fileName,
     fileSize,
     fileMd5,
+    fileSha256,
     chunkSize,
     totalChunks
   })
   return unwrap(res)
 }
 
-// 上传单个分片：chunkMd5 必须与分片内容一致，服务端据此判断分片是否损坏
-export async function uploadChunk({ uploadId, index, chunkMd5, blob, onProgress, signal }) {
+// 上传单个分片：MD5 用于兼容和定位坏片，SHA-256 提供更强的完整性校验
+export async function uploadChunk({
+  uploadId,
+  index,
+  chunkMd5,
+  chunkSha256,
+  blob,
+  onProgress,
+  signal
+}) {
   const fd = new FormData()
   fd.append('uploadId', uploadId)
   fd.append('index', index)
-  fd.append('chunkMd5', chunkMd5)
+  if (chunkMd5) fd.append('chunkMd5', chunkMd5)
+  if (chunkSha256) fd.append('chunkSha256', chunkSha256)
   fd.append('file', blob)
   const res = await request.post('/file/chunk', fd, {
     signal,
@@ -46,38 +63,26 @@ export async function uploadChunk({ uploadId, index, chunkMd5, blob, onProgress,
   return unwrap(res)
 }
 
-// 分片全部到齐后合并（同步）
+// 分片全部到齐后合并（同步），合并需读取全部分片，超时与 Nginx 的 300 秒代理超时一致
 export async function mergeUpload({ uploadId }) {
-  const res = await request.post('/file/merge', { uploadId })
-  return unwrap(res)
-}
-
-/* ==================== 异步合并（消息队列） ==================== */
-
-/**
- * 提交异步合并任务（基于 Redis Streams 消息队列）
- * 立即返回 taskId，前端通过轮询 getMergeTaskStatus 获取进度
- */
-export async function mergeUploadAsync({ uploadId }) {
-  const res = await request.post('/file/merge/async', { uploadId })
-  return unwrap(res)
-}
-
-/**
- * 查询异步合并任务状态
- * 返回任务状态、进度百分比、当前步骤、成功/失败信息等
- */
-export async function getMergeTaskStatus(taskId) {
-  const res = await request.get('/file/merge/task', { params: { taskId } })
+  const res = await request.post('/file/merge', { uploadId }, { timeout: 300000 })
   return unwrap(res)
 }
 
 /* ==================== 小文件批量上传 ==================== */
 
-// 多个文件都用同一个字段名 files 追加
-export async function uploadSmall({ files, onProgress }) {
+/**
+ * 小文件批量上传。
+ *
+ * checksums 与 files 按数组下标一一对应，后端会重新计算摘要并逐文件比对：
+ * [{ fileName, fileMd5, fileSha256 }]
+ */
+export async function uploadSmall({ files, checksums, onProgress }) {
   const fd = new FormData()
   files.forEach((file) => fd.append('files', file))
+  if (Array.isArray(checksums) && checksums.length) {
+    fd.append('checksums', JSON.stringify(checksums))
+  }
   const total = files.reduce((sum, file) => sum + file.size, 0)
   const res = await request.post('/file/small', fd, {
     timeout: 0,
@@ -151,7 +156,11 @@ export async function downloadRange(fileId, start, end, signal) {
       blob: res.data,
       status: res.status,
       contentRange: res.headers['content-range'] || '',
-      total: parseContentRange(res.headers['content-range'])
+      total: parseContentRange(res.headers['content-range']),
+      // 下载控制器会返回整文件摘要；续传时每一段都带同一个值，前端取任意一段即可。
+      sha256: res.headers['x-file-sha256'] || '',
+      md5: res.headers['x-file-md5'] || '',
+      etag: res.headers.etag || ''
     }
   } catch (error) {
     throw await toRangeError(error)
@@ -163,4 +172,10 @@ export async function downloadRange(fileId, start, end, signal) {
 export async function listFiles() {
   const res = await request.get('/file/list')
   return unwrap(res) || []
+}
+
+// 删除"我的文件"中的文件（后端只允许删自己上传的）
+export async function deleteFile(id) {
+  const res = await request.delete(`/file/${id}`)
+  return unwrap(res)
 }
