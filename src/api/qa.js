@@ -1,4 +1,5 @@
 import request from './request'
+import { encryptQaQuery } from '../utils/qaCrypto'
 
 function unwrap(response) {
   if (!response || response.code !== 1) {
@@ -7,8 +8,10 @@ function unwrap(response) {
   return response.data
 }
 
-export function chatQa(payload) {
-  return request.post('/chat', payload).then(unwrap)
+export async function chatQa(payload) {
+  // 智能问答问题在提交前加密，后端 @DecryptRequest 会在参数校验前解密。
+  const query = await encryptQaQuery(payload?.query)
+  return request.post('/chat', { ...payload, query }).then(unwrap)
 }
 
 export function listQaSessions() {
