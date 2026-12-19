@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { toast as ElMessage } from '../utils/toast'
+import { getCsrfToken } from '../utils/security'
 
 /**
  * 全局唯一的请求实例。
@@ -7,7 +8,9 @@ import { toast as ElMessage } from '../utils/toast'
  */
 const request = axios.create({
   baseURL: '/api',
-  timeout: 10000
+  timeout: 10000,
+  // 一卡通 CSRF 使用 Cookie + Header 双层校验，跨域部署时也需要携带 Cookie。
+  withCredentials: true
 })
 
 // 请求拦截：自动带上登录令牌
@@ -16,6 +19,14 @@ request.interceptors.request.use(
     const token = localStorage.getItem('rbac_token')
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
+    }
+    const method = String(config.method || 'get').toUpperCase()
+    // 一卡通写接口由后端校验 CSRF Cookie 和 Header；其他写接口携带该头也不影响。
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+      const csrfToken = getCsrfToken()
+      if (csrfToken) {
+        config.headers['X-CSRF-Token'] = csrfToken
+      }
     }
     return config
   },
@@ -46,7 +57,7 @@ request.interceptors.response.use(
       window.location.hash = '#/login'
     } else if (status === 403) {
       // 最关键的一条：前端把按钮藏了，用户绕过界面直接调接口时，后端应该返回 403
-      ElMessage.error('没有操作权限（后端已拦截）')
+      ElMessage.error(error.response?.data?.message || '没有操作权限（后端已拦截）')
     } else {
       // 后端把字段级校验信息放在 data.fieldErrors 里，优先展示，避免只看到笼统的“参数校验失败”
       const fieldErrors = error.response?.data?.data?.fieldErrors

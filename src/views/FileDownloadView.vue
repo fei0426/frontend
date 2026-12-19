@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { listFiles, downloadRange, deleteFile } from '../api/file'
 import PageContainer from '../components/PageContainer.vue'
+import { calcBlobSha256, normalizeDigest } from '../utils/fileDigest'
 
 const DOWNLOAD_CHUNK = 2 * 1024 * 1024 // 每段 2MB
 
@@ -82,7 +83,8 @@ function startDownload(file) {
     size: file.size,
     received: 0,
     progress: 0,
-    status: '下载中'
+    status: '下载中',
+    expectedSha256: normalizeDigest(file.fileSha256)
   })
   parts.set(file.id, [])
   tasks.value.push(task)
@@ -102,14 +104,47 @@ async function runTask(task) {
     while (task.received < task.size) {
       const start = task.received
       const end = Math.min(start + DOWNLOAD_CHUNK - 1, task.size - 1)
-      const { blob, status } = await downloadRange(task.id, start, end, controller.signal)
+      const { blob, status, sha256 } = await downloadRange(task.id, start, end, controller.signal)
       // 带了 Range 却不是 206，说明服务端没按范围返回，拼接会出错
       if (start > 0 && status !== 206) throw new Error('服务端未按 Range 返回，无法续传')
+
+      /*
+       * 服务端在每个下载响应头中都返回整文件 SHA-256。
+       * 列表已有的摘要与响应头不一致时立即失败，防止缓存旧文件信息后错误拼接。
+       */
+      const responseSha256 = normalizeDigest(sha256)
+      if (responseSha256) {
+        if (task.expectedSha256 && task.expectedSha256 !== responseSha256) {
+          throw new Error('文件列表摘要与下载响应不一致')
+        }
+        task.expectedSha256 = responseSha256
+      }
+
       list.push(blob)
       task.received += blob.size
       task.progress = Math.min(100, Math.round((task.received / task.size) * 100))
     }
-    saveBlob(task)
+
+    if (task.received !== task.size) {
+      throw new Error('下载字节数与文件大小不一致')
+    }
+    if (!task.expectedSha256) {
+      throw new Error('服务端未提供 SHA-256，无法完成完整性校验')
+    }
+
+    const completeBlob = new Blob(list)
+    if (completeBlob.size !== task.size) {
+      throw new Error('重组后的文件大小不正确')
+    }
+
+    // 所有分段下载完、保存到本地之前，必须先核对完整文件 SHA-256。
+    task.status = '校验中'
+    const actualSha256 = await calcBlobSha256(completeBlob)
+    if (normalizeDigest(actualSha256) !== task.expectedSha256) {
+      throw new Error('文件 SHA-256 校验失败，下载内容可能已损坏')
+    }
+
+    saveBlob(task, completeBlob)
     task.progress = 100
     task.status = '完成'
   } catch (err) {
@@ -133,8 +168,7 @@ function resume(task) {
   runTask(task)
 }
 
-function saveBlob(task) {
-  const blob = new Blob(parts.get(task.id) || [])
+function saveBlob(task, blob) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

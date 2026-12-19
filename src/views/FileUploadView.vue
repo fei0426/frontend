@@ -2,11 +2,10 @@
 import { ref, computed } from 'vue'
 import PageContainer from '../components/PageContainer.vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import SparkMD5 from 'spark-md5'
 import { initUpload, uploadChunk, mergeUpload, uploadSmall } from '../api/file'
+import { calcBlobDigests } from '../utils/fileDigest'
 
 const CHUNK_SIZE = 5 * 1024 * 1024 // 建议分片大小 5MB，实际切分以 init 返回的 chunkSize 为准
-const READ_SIZE = 2 * 1024 * 1024 // 计算 MD5 时每次读取 2MB，避免大文件一次性读入卡死
 const CONCURRENCY = 3 // 同时上传 3 片
 const MAX_RETRY = 2 // 单个分片失败自动重试 2 次
 
@@ -18,37 +17,12 @@ function formatSize(bytes) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
-// 用 FileReader 分段读成 ArrayBuffer，交给 spark-md5 累计
-function readAsArrayBuffer(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(reader.error || new Error('读取文件失败'))
-    reader.readAsArrayBuffer(blob)
-  })
-}
-
-// 整文件真实 MD5（32 位小写十六进制）
-async function calcFileMd5(file, onProgress) {
-  const spark = new SparkMD5.ArrayBuffer()
-  for (let offset = 0; offset < file.size; offset += READ_SIZE) {
-    const buf = await readAsArrayBuffer(file.slice(offset, Math.min(offset + READ_SIZE, file.size)))
-    spark.append(buf)
-    if (onProgress) onProgress(Math.min(1, (offset + buf.byteLength) / file.size))
-  }
-  return spark.end()
-}
-
-// 单个分片真实 MD5
-async function calcChunkMd5(blob) {
-  return SparkMD5.ArrayBuffer.hash(await readAsArrayBuffer(blob))
-}
-
 /* ---------- 大文件分片上传 ---------- */
 const bigFile = ref(null)
 const hashing = ref(false)
-const md5Percent = ref(0)
+const digestPercent = ref(0)
 const fileMd5 = ref('')
+const fileSha256 = ref('')
 const uploading = ref(false)
 const fileProgress = ref(0)
 const chunkTotal = ref(0)
@@ -72,7 +46,8 @@ function resetBig() {
   uploadId = ''
   chunks = []
   fileMd5.value = ''
-  md5Percent.value = 0
+  fileSha256.value = ''
+  digestPercent.value = 0
 }
 
 async function pickBig(e) {
@@ -84,14 +59,16 @@ async function pickBig(e) {
   const token = ++hashToken
   hashing.value = true
   try {
-    const md5 = await calcFileMd5(file, (p) => {
-      if (token === hashToken) md5Percent.value = Math.round(p * 100)
+    // 一次读取同时得到 MD5 和 SHA-256，两个摘要都交给服务端二次核对。
+    const digest = await calcBlobDigests(file, (p) => {
+      if (token === hashToken) digestPercent.value = Math.round(p * 100)
     })
     if (token !== hashToken) return
-    fileMd5.value = md5
-    md5Percent.value = 100
+    fileMd5.value = digest.md5
+    fileSha256.value = digest.sha256
+    digestPercent.value = 100
   } catch (err) {
-    if (token === hashToken) ElMessage.error(err.message || '文件 MD5 计算失败')
+    if (token === hashToken) ElMessage.error(err.message || '文件摘要计算失败')
   } finally {
     if (token === hashToken) hashing.value = false
   }
@@ -106,8 +83,8 @@ function refreshProgress() {
 
 async function startUpload() {
   if (!bigFile.value) return ElMessage.warning('请先选择文件')
-  if (hashing.value) return ElMessage.warning('正在计算文件 MD5，请稍候')
-  if (!fileMd5.value) return ElMessage.warning('文件 MD5 尚未就绪')
+  if (hashing.value) return ElMessage.warning('正在计算文件摘要，请稍候')
+  if (!fileMd5.value || !fileSha256.value) return ElMessage.warning('文件摘要尚未就绪')
 
   const file = bigFile.value
   // 一个分片就能装下的文件走小文件批量接口，字段名同样是 files
@@ -125,6 +102,7 @@ async function startUpload() {
       fileName: file.name,
       fileSize: file.size,
       fileMd5: fileMd5.value,
+      fileSha256: fileSha256.value,
       chunkSize: CHUNK_SIZE,
       totalChunks: Math.ceil(file.size / CHUNK_SIZE)
     })
@@ -174,6 +152,13 @@ async function uploadBigAsSmall(file) {
   try {
     const res = await uploadSmall({
       files: [file],
+      checksums: [
+        {
+          fileName: file.name,
+          fileMd5: fileMd5.value,
+          fileSha256: fileSha256.value
+        }
+      ],
       onProgress: (p) => (fileProgress.value = Math.round(p * 100))
     })
     const item = (res.files && res.files[0]) || {}
@@ -183,7 +168,8 @@ async function uploadBigAsSmall(file) {
       fileSize: item.fileSize || file.size,
       storageBackend: item.storageBackend,
       storageKey: item.storageKey,
-      fileUrl: item.fileUrl
+      fileUrl: item.fileUrl,
+      fileSha256: item.fileSha256
     }
     fileProgress.value = 100
     ElMessage.success('上传成功，已保存到"我的文件"')
@@ -204,12 +190,14 @@ async function runPool(tasks) {
 
 async function sendChunk({ blob, index }, attempt = 0) {
   try {
-    const chunkMd5 = await calcChunkMd5(blob)
+    // 每个分片单独计算 MD5、SHA-256；服务端会再次计算并比对。
+    const { md5: chunkMd5, sha256: chunkSha256 } = await calcBlobDigests(blob)
     chunkBytes.set(index, 0)
     await uploadChunk({
       uploadId,
       index,
       chunkMd5,
+      chunkSha256,
       blob,
       onProgress: (p) => {
         chunkBytes.set(index, Math.round(blob.size * p))
@@ -273,7 +261,8 @@ async function doMergeSync() {
           fileSize: res.fileSize,
           storageBackend: res.storageBackend,
           storageKey: res.storageKey,
-          fileUrl: res.fileUrl
+          fileUrl: res.fileUrl,
+          fileSha256: res.fileSha256
         }
         failedChunks.value = []
         fileProgress.value = 100
@@ -345,9 +334,33 @@ async function startSmall() {
   }))
 
   try {
+    /*
+     * 小文件按顺序计算摘要，进度前 50% 表示摘要计算阶段、后 50% 表示上传阶段。
+     * checksums 与 files 保持相同下标，后端逐个校验，单个摘要错误不会拖累其他文件。
+     */
+    const totalBytes = list.reduce((sum, file) => sum + file.size, 0)
+    let hashedBytes = 0
+    const checksums = []
+    for (const file of list) {
+      const digest = await calcBlobDigests(file, (p) => {
+        const current = hashedBytes + file.size * p
+        smallProgress.value = totalBytes
+          ? Math.round((current / totalBytes) * 50)
+          : 25
+      })
+      checksums.push({
+        fileName: file.name,
+        fileMd5: digest.md5,
+        fileSha256: digest.sha256
+      })
+      hashedBytes += file.size
+    }
+    smallProgress.value = 50
+
     const res = await uploadSmall({
       files: list,
-      onProgress: (p) => (smallProgress.value = Math.round(p * 100))
+      checksums,
+      onProgress: (p) => (smallProgress.value = 50 + Math.round(p * 50))
     })
     const items = res.files || []
     smallResults.value = list.map((f, i) => {
@@ -394,10 +407,16 @@ async function startSmall() {
         {{ chunkTotal || Math.ceil(bigFile.size / CHUNK_SIZE) }} 片
       </p>
       <p v-if="bigFile && hashing" style="margin: 8px 0; color: #409eff">
-        正在计算 MD5… {{ md5Percent }}%
+        正在计算 MD5 与 SHA-256… {{ digestPercent }}%
       </p>
       <p v-else-if="fileMd5" style="margin: 8px 0; color: #999; font-size: 13px">
         MD5：{{ fileMd5 }}
+      </p>
+      <p
+        v-if="!hashing && fileSha256"
+        style="margin: 8px 0; color: #999; font-size: 13px; word-break: break-all"
+      >
+        SHA-256：{{ fileSha256 }}
       </p>
       <el-progress :percentage="fileProgress" :stroke-width="18" />
       <p style="color: #999; font-size: 13px">
@@ -420,6 +439,9 @@ async function startSmall() {
         <p style="margin: 4px 0">文件名：{{ mergeResult.fileName }}</p>
         <p style="margin: 4px 0">文件大小：{{ formatSize(mergeResult.fileSize) }}</p>
         <p style="margin: 4px 0">storageKey：{{ mergeResult.storageKey }}</p>
+        <p v-if="mergeResult.fileSha256" style="margin: 4px 0; word-break: break-all">
+          SHA-256：{{ mergeResult.fileSha256 }}
+        </p>
         <p v-if="mergeResult.storageBackend" style="margin: 4px 0">
           存储后端：{{ mergeResult.storageBackend }}
         </p>
