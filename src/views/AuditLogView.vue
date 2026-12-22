@@ -132,6 +132,7 @@ onMounted(fetchList)
           </template>
         </el-table-column>
         <el-table-column prop="ip" label="IP 地址" width="135" />
+        <el-table-column prop="traceId" label="Trace ID" width="280" show-overflow-tooltip />
         <el-table-column prop="createdAt" label="发生时间" min-width="175" />
         <el-table-column label="操作" width="90" fixed="right">
           <template #default="{ row }">
@@ -165,6 +166,7 @@ onMounted(fetchList)
           </el-descriptions-item>
           <el-descriptions-item label="结果">{{ resultText(detail.result) }}</el-descriptions-item>
           <el-descriptions-item label="IP 地址">{{ detail.ip }}</el-descriptions-item>
+          <el-descriptions-item label="Trace ID">{{ detail.traceId || '-' }}</el-descriptions-item>
           <el-descriptions-item label="发生时间">{{ detail.createdAt }}</el-descriptions-item>
         </el-descriptions>
 
