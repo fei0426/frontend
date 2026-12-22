@@ -24,6 +24,7 @@ import {
   Setting,
   SwitchButton,
   Tickets,
+  TrendCharts,
   UploadFilled,
   User,
   UserFilled
@@ -47,6 +48,7 @@ const MENU_ICONS = {
   search: Search,
   user: User,
   'data-analysis': DataAnalysis,
+  'trend-charts': TrendCharts,
   connection: Connection,
   key: Key,
   lock: Lock,

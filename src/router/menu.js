@@ -54,6 +54,7 @@ export const menuTree = [
     title: '管理后台',
     icon: 'setting',
     children: [
+      item('/data-screen', 'data-screen', () => import('../views/DataScreenView.vue'), '数据大屏', 'system:dashboard:view', 'trend-charts'),
       item('/ops', 'ops', () => import('../views/OperationDashboardView.vue'), '运营分析', 'system:audit:view', 'data-analysis'),
       item('/users', 'users', () => import('../views/UserManageView.vue'), '用户管理', 'system:user:list', 'user'),
       item('/roles', 'roles', () => import('../views/RoleManageView.vue'), '角色管理', 'system:role:list', 'key'),
