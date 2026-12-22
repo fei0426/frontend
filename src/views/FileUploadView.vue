@@ -19,6 +19,7 @@ function formatSize(bytes) {
 
 /* ---------- 大文件分片上传 ---------- */
 const bigFile = ref(null)
+const bigFileInput = ref(null)
 const hashing = ref(false)
 const digestPercent = ref(0)
 const fileMd5 = ref('')
@@ -37,6 +38,8 @@ let chunks = [] // 按服务端 chunkSize 切好的分片
 let hashToken = 0 // 换文件时让上一次的 MD5 计算失效
 
 function resetBig() {
+  bigFile.value = null
+  if (bigFileInput.value) bigFileInput.value.value = ''
   fileProgress.value = 0
   chunkTotal.value = 0
   chunkDone.value = 0
@@ -401,51 +404,66 @@ async function startSmall() {
     <!-- 大文件 -->
     <div class="panel" style="margin-bottom: 16px">
       <h3>大文件分片上传</h3>
-      <input type="file" :disabled="uploading" @change="pickBig" />
-      <p v-if="bigFile" style="margin: 8px 0; color: #666">
-        {{ bigFile.name }} · {{ formatSize(bigFile.size) }} · 分
-        {{ chunkTotal || Math.ceil(bigFile.size / CHUNK_SIZE) }} 片
-      </p>
-      <p v-if="bigFile && hashing" style="margin: 8px 0; color: #409eff">
-        正在计算 MD5 与 SHA-256… {{ digestPercent }}%
-      </p>
-      <p v-else-if="fileMd5" style="margin: 8px 0; color: #999; font-size: 13px">
-        MD5：{{ fileMd5 }}
-      </p>
-      <p
-        v-if="!hashing && fileSha256"
-        style="margin: 8px 0; color: #999; font-size: 13px; word-break: break-all"
-      >
-        SHA-256：{{ fileSha256 }}
-      </p>
-      <el-progress :percentage="fileProgress" :stroke-width="18" />
-      <p style="color: #999; font-size: 13px">
-        已传分片 {{ chunkDone }} / {{ chunkTotal }}，失败 {{ failedChunks.length }} 片
-      </p>
-
-      <el-button
-        type="primary"
-        :loading="uploading"
-        :disabled="!bigFile || hashing || !fileMd5"
-        @click="startUpload"
-      >
-        开始上传
-      </el-button>
-      <el-button v-if="failedChunks.length" type="warning" :loading="uploading" @click="retransmit">
-        重传失败分片
-      </el-button>
-
-      <div v-if="mergeResult" style="margin-top: 12px; color: #666; font-size: 13px">
-        <p style="margin: 4px 0">文件名：{{ mergeResult.fileName }}</p>
-        <p style="margin: 4px 0">文件大小：{{ formatSize(mergeResult.fileSize) }}</p>
-        <p style="margin: 4px 0">storageKey：{{ mergeResult.storageKey }}</p>
-        <p v-if="mergeResult.fileSha256" style="margin: 4px 0; word-break: break-all">
-          SHA-256：{{ mergeResult.fileSha256 }}
+      <div v-if="!mergeResult">
+        <input ref="bigFileInput" type="file" :disabled="uploading" @change="pickBig" />
+        <p v-if="bigFile" style="margin: 8px 0; color: #666">
+          {{ bigFile.name }} · {{ formatSize(bigFile.size) }} · 分
+          {{ chunkTotal || Math.ceil(bigFile.size / CHUNK_SIZE) }} 片
         </p>
-        <p v-if="mergeResult.storageBackend" style="margin: 4px 0">
-          存储后端：{{ mergeResult.storageBackend }}
+        <p v-if="bigFile && hashing" style="margin: 8px 0; color: #409eff">
+          正在计算 MD5 与 SHA-256… {{ digestPercent }}%
         </p>
-        <p v-if="mergeResult.fileUrl" style="margin: 4px 0">访问地址：{{ mergeResult.fileUrl }}</p>
+        <p v-else-if="fileMd5" style="margin: 8px 0; color: #999; font-size: 13px">
+          MD5：{{ fileMd5 }}
+        </p>
+        <p
+          v-if="!hashing && fileSha256"
+          style="margin: 8px 0; color: #999; font-size: 13px; word-break: break-all"
+        >
+          SHA-256：{{ fileSha256 }}
+        </p>
+        <el-progress :percentage="fileProgress" :stroke-width="18" />
+        <p style="color: #999; font-size: 13px">
+          已传分片 {{ chunkDone }} / {{ chunkTotal }}，失败 {{ failedChunks.length }} 片
+        </p>
+
+        <el-button
+          type="primary"
+          :loading="uploading"
+          :disabled="!bigFile || hashing || !fileMd5"
+          @click="startUpload"
+        >
+          开始上传
+        </el-button>
+        <el-button v-if="failedChunks.length" type="warning" :loading="uploading" @click="retransmit">
+          重传失败分片
+        </el-button>
+      </div>
+
+      <div v-else style="margin-top: 12px">
+        <el-alert
+          title="上传完成，文件已保存到“我的文件”"
+          type="success"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+        />
+        <div style="color: #666; font-size: 13px">
+          <p style="margin: 4px 0">文件名：{{ mergeResult.fileName }}</p>
+          <p style="margin: 4px 0">文件大小：{{ formatSize(mergeResult.fileSize) }}</p>
+          <p style="margin: 4px 0">storageKey：{{ mergeResult.storageKey }}</p>
+          <p v-if="mergeResult.fileSha256" style="margin: 4px 0; word-break: break-all">
+            SHA-256：{{ mergeResult.fileSha256 }}
+          </p>
+          <p v-if="mergeResult.storageBackend" style="margin: 4px 0">
+            存储后端：{{ mergeResult.storageBackend }}
+          </p>
+          <p v-if="mergeResult.fileUrl" style="margin: 4px 0">访问地址：{{ mergeResult.fileUrl }}</p>
+        </div>
+        <div style="margin-top: 12px">
+          <el-button type="primary" @click="resetBig">继续上传</el-button>
+          <router-link to="/files/download"><el-button>查看我的文件</el-button></router-link>
+        </div>
       </div>
     </div>
 
