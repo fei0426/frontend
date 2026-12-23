@@ -1,10 +1,15 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import echarts from './echarts-setup'
 
 /**
- * 折线趋势图（纯 SVG，不依赖图表库）。
- * 坐标系用 0~100 的百分比空间 + preserveAspectRatio="none"，
- * 线段用 non-scaling-stroke 保持线宽不随容器比例变形。
+ * 折线趋势图（ECharts 折线图 + 面积渐变）。
+ *
+ * <p>生命周期与 DonutChart 一致：init 只做一次、数据更新用 setOption 合并、
+ * ResizeObserver 跟随容器、卸载时 dispose。</p>
+ *
+ * <p>动画策略：入场动画只在首次渲染播放；数据刷新通过 animationDurationUpdate
+ * 做 300ms 过渡，避免「每 30 秒轮询一次就整图重播入场动画」。</p>
  */
 const props = defineProps({
   labels: { type: Array, default: () => [] },
@@ -13,7 +18,9 @@ const props = defineProps({
   unit: { type: String, default: '' }
 })
 
-const gridLines = [0, 25, 50, 75, 100]
+const chartEl = ref(null)
+let chart = null
+let observer = null
 
 const max = computed(() => {
   const values = props.series.flatMap((item) => item.values || [])
@@ -22,26 +29,84 @@ const max = computed(() => {
   return Math.max(4, Math.ceil(peak / 4) * 4)
 })
 
-function pointsOf(values) {
-  const list = (values || []).map((value) => Number(value) || 0)
-  if (!list.length) return ''
-  if (list.length === 1) {
-    const y = 100 - (list[0] / max.value) * 100
-    return `0,${y.toFixed(2)} 100,${y.toFixed(2)}`
-  }
-  return list
-    .map((value, index) => {
-      const x = (index / (list.length - 1)) * 100
-      const y = 100 - (Math.max(0, value) / max.value) * 100
-      return `${x.toFixed(2)},${y.toFixed(2)}`
-    })
-    .join(' ')
+function areaGradient(color) {
+  return new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+    { offset: 0, color: `${color}33` },
+    { offset: 1, color: `${color}00` }
+  ])
 }
 
-function areaOf(values) {
-  const line = pointsOf(values)
-  return line ? `0,100 ${line} 100,100` : ''
+function buildOption() {
+  return {
+    animation: true,
+    animationDuration: 420,
+    animationDurationUpdate: 300,
+    animationEasingUpdate: 'cubicOut',
+    grid: { left: 8, right: 8, top: 8, bottom: 20, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'line', lineStyle: { color: '#c7d3ca', type: 'dashed' } },
+      valueFormatter: (value) => `${value}${props.unit}`
+    },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: props.labels,
+      axisLine: { lineStyle: { color: '#e6ece7' } },
+      axisTick: { show: false },
+      axisLabel: { color: '#8a9a92', fontSize: 11, margin: 8 }
+    },
+    yAxis: {
+      type: 'value',
+      max: max.value,
+      splitNumber: 4,
+      axisLabel: { color: '#8a9a92', fontSize: 11 },
+      splitLine: { lineStyle: { color: '#e6ece7', type: 'dashed' } }
+    },
+    series: props.series.map((item) => ({
+      name: item.name,
+      type: 'line',
+      smooth: true,
+      showSymbol: false,
+      symbolSize: 6,
+      lineStyle: { width: 2, color: item.color },
+      itemStyle: { color: item.color },
+      areaStyle: { color: areaGradient(item.color) },
+      data: (item.values || []).map((value) => Number(value) || 0),
+      emphasis: { focus: 'series' }
+    }))
+  }
 }
+
+function render() {
+  if (!chart) return
+  // 系列数量可能变化（不同统计口径），用 replaceMerge 清掉多余系列，配置其余部分保留
+  chart.setOption(buildOption(), { replaceMerge: ['series'], lazyUpdate: true })
+}
+
+onMounted(async () => {
+  // 折线图容器高度来自 flex:1，挂载当帧可能还是 0，等一帧再 init
+  await nextTick()
+  chart = echarts.init(chartEl.value)
+  render()
+  observer = new ResizeObserver(() => {
+    if (chart) chart.resize()
+  })
+  observer.observe(chartEl.value)
+})
+
+watch(
+  () => [props.labels, props.series],
+  () => render(),
+  { deep: true }
+)
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  observer = null
+  chart?.dispose()
+  chart = null
+})
 </script>
 
 <template>
@@ -56,37 +121,7 @@ function areaOf(values) {
       <span class="trend-peak">峰值 {{ max }}{{ unit }}</span>
     </div>
 
-    <div class="trend-plot">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-        <line
-          v-for="y in gridLines"
-          :key="y"
-          x1="0"
-          :y1="y"
-          x2="100"
-          :y2="y"
-          class="trend-grid"
-          vector-effect="non-scaling-stroke"
-        />
-        <template v-for="item in series" :key="item.name">
-          <polygon
-            :points="areaOf(item.values)"
-            :fill="item.color"
-            class="trend-area"
-          />
-          <polyline
-            :points="pointsOf(item.values)"
-            :stroke="item.color"
-            class="trend-line"
-            vector-effect="non-scaling-stroke"
-          />
-        </template>
-      </svg>
-    </div>
-
-    <div v-if="labels.length" class="trend-labels">
-      <span v-for="(label, index) in labels" :key="index">{{ label }}</span>
-    </div>
+    <div ref="chartEl" class="trend-plot" />
   </div>
 </template>
 
@@ -134,38 +169,6 @@ function areaOf(values) {
 .trend-plot {
   position: relative;
   flex: 1;
-  min-height: 54px;
-}
-
-.trend-plot svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.trend-grid {
-  stroke: #e6ece7;
-  stroke-width: 1;
-  stroke-dasharray: 3 4;
-}
-
-.trend-area {
-  opacity: 0.13;
-}
-
-.trend-line {
-  fill: none;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.trend-labels {
-  display: flex;
-  justify-content: space-between;
-  color: var(--sp-faint);
-  font-size: 11px;
+  min-height: 96px;
 }
 </style>

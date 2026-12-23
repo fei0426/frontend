@@ -92,6 +92,14 @@ export default defineConfig(({ mode }) => {
           main: fileURLToPath(new URL('./index.html', import.meta.url)),
           campus: fileURLToPath(new URL('./campus.html', import.meta.url)),
           ssoCallback: fileURLToPath(new URL('./sso-callback.html', import.meta.url)),
+        },
+        output: {
+          // ECharts（含依赖 zrender）单独成 chunk：
+          // 只被数据大屏使用，拆出来既不拖累主包首屏，也能在升级图表库时保留主包缓存
+          manualChunks: (id) =>
+            id.includes('node_modules/echarts') || id.includes('node_modules/zrender')
+              ? 'echarts'
+              : undefined
         }
       }
     }
