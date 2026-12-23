@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast as ElMessage } from '../utils/toast'
@@ -205,7 +205,7 @@ async function handleLogin() {
 async function handleSsoLogin() {
   ssoLoading.value = true
   try {
-    const redirectUri = window.location.origin + '/sso-callback.html'
+    const redirectUri = window.location.origin + '/#/sso-callback'
     const data = await getSsoLoginUrlApi(redirectUri)
     if (!data.enabled) {
       ElMessage.warning(data.tip || '统一身份认证暂未配置')
