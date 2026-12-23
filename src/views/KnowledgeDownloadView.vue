@@ -1,47 +1,111 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Download, Search } from '@element-plus/icons-vue'
 
 import {
   downloadKnowledgeDocument,
   knowledgeCategories,
-  listKnowledgeDocuments
+  searchKnowledgeDocuments
 } from '../api/knowledge'
 
 const docs = ref([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(10)
 const loading = ref(false)
 const keyword = ref('')
 const category = ref(null)
+const engine = ref('')
+const tookMillis = ref(0)
 const downloadingId = ref(null)
+let searchTimer
+let requestSequence = 0
 
 const categoryLabel = computed(() => {
   const map = new Map(knowledgeCategories.map((item) => [item.code, item.label]))
   return (code) => map.get(code) || '其他'
 })
 
-const filtered = computed(() => {
-  const text = (keyword.value || '').trim().toLowerCase()
-  if (!text) return docs.value
-  return docs.value.filter((item) => {
-    return [item.title, item.source, item.docNo, item.fileName]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(text))
-  })
+const downloadCount = computed(() => docs.value.filter((item) => item.fileName).length)
+const engineText = computed(() => {
+  if (engine.value === 'elasticsearch') return `ES 全文检索 · ${tookMillis.value} ms`
+  if (engine.value === 'mysql') return `MySQL 降级检索 · ${tookMillis.value} ms`
+  return ''
 })
 
-const downloadCount = computed(() => docs.value.filter((item) => item.fileName).length)
-
 async function loadDocs() {
+  const sequence = ++requestSequence
   loading.value = true
   try {
-    // 学生只看到已发布（publishStatus = 2）的资料
-    docs.value = await listKnowledgeDocuments({ status: 2 })
+    const data = await searchKnowledgeDocuments({
+      keyword: keyword.value.trim(),
+      category: category.value ?? undefined,
+      page: page.value,
+      size: pageSize.value
+    })
+    if (sequence !== requestSequence) return
+    docs.value = (data.records || []).map((hit) => ({
+      ...hit.document,
+      titleHighlights: hit.titleHighlights || [],
+      contentHighlights: hit.contentHighlights || []
+    }))
+    total.value = Number(data.total || 0)
+    engine.value = data.engine || ''
+    tookMillis.value = Number(data.tookMillis || 0)
   } catch (error) {
-    ElMessage.error(error.message || '加载学习资料失败')
+    if (sequence === requestSequence) {
+      docs.value = []
+      total.value = 0
+      engine.value = ''
+      ElMessage.error(error.message || '加载学习资料失败')
+    }
   } finally {
-    loading.value = false
+    if (sequence === requestSequence) loading.value = false
   }
+}
+
+watch([keyword, category], () => {
+  window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => {
+    page.value = 1
+    loadDocs()
+  }, 300)
+})
+
+function handleSizeChange() {
+  page.value = 1
+  loadDocs()
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// 后端只返回纯文本片段；先转义再染色，避免资料正文里的 HTML 被当成标签执行
+function highlightText(value) {
+  const text = String(value ?? '')
+  const terms = [...new Set(keyword.value.trim().split(/\s+/).filter(Boolean))]
+    .sort((left, right) => right.length - left.length)
+  if (!terms.length) return escapeHtml(text)
+  const pattern = new RegExp(terms.map(escapeRegExp).join('|'), 'gi')
+  let output = ''
+  let cursor = 0
+  for (const match of text.matchAll(pattern)) {
+    output += escapeHtml(text.slice(cursor, match.index))
+    output += `<mark>${escapeHtml(match[0])}</mark>`
+    cursor = match.index + match[0].length
+  }
+  return output + escapeHtml(text.slice(cursor))
 }
 
 async function download(row) {
@@ -76,6 +140,10 @@ function formatSize(size) {
 }
 
 onMounted(loadDocs)
+onBeforeUnmount(() => {
+  window.clearTimeout(searchTimer)
+  requestSequence += 1
+})
 </script>
 
 <template>
@@ -83,13 +151,13 @@ onMounted(loadDocs)
     <header class="page-head">
       <div>
         <h1 class="page-title">学习资料</h1>
-        <p class="page-desc">教师与管理员发布的资料，点击即可下载。</p>
+        <p class="page-desc">支持按标题、来源与正文全文检索，教师与管理员发布的资料可在此下载。</p>
       </div>
     </header>
 
     <section class="resource-stats">
-      <div class="stat-card"><span>资料总数</span><strong>{{ docs.length }}</strong></div>
-      <div class="stat-card"><span>可下载附件</span><strong class="green">{{ downloadCount }}</strong></div>
+      <div class="stat-card"><span>当前检索结果</span><strong>{{ total }}</strong></div>
+      <div class="stat-card"><span>本页可下载附件</span><strong class="green">{{ downloadCount }}</strong></div>
     </section>
 
     <section class="panel resource-panel" v-loading="loading">
@@ -97,7 +165,7 @@ onMounted(loadDocs)
         <el-input
           v-model="keyword"
           :prefix-icon="Search"
-          placeholder="搜索标题、来源或文件名"
+          placeholder="搜索标题、来源或正文"
           clearable
           class="search-input"
         />
@@ -109,21 +177,31 @@ onMounted(loadDocs)
             :value="item.code"
           />
         </el-select>
-        <span class="toolbar-count">共 {{ filtered.length }} 条</span>
+        <span v-if="engineText" class="engine-label" :class="{ fallback: engine === 'mysql' }">
+          {{ engineText }}
+        </span>
+        <span class="toolbar-count">共 {{ total }} 条</span>
       </div>
 
-      <el-table :data="filtered" stripe empty-text="暂无已发布的资料">
-        <el-table-column prop="title" label="标题" min-width="220">
+      <el-table :data="docs" stripe empty-text="暂无匹配的已发布资料">
+        <el-table-column prop="title" label="标题" min-width="280">
           <template #default="{ row }">
-            <div class="title-cell">
-              <strong>{{ row.title }}</strong>
-              <span v-if="row.docVersion" class="version">v{{ row.docVersion }}</span>
+            <div class="document-cell">
+              <div class="title-cell">
+                <strong v-html="highlightText(row.title)"></strong>
+                <span v-if="row.docVersion" class="version">v{{ row.docVersion }}</span>
+              </div>
+              <p
+                v-if="row.contentHighlights.length"
+                class="match-snippet"
+                v-html="highlightText(row.contentHighlights[0])"
+              ></p>
             </div>
           </template>
         </el-table-column>
         <el-table-column label="类别" width="110">
           <template #default="{ row }">
-            <el-tag effect="plain">{{ categoryLabel(row.category) }}</el-tag>
+            <el-tag effect="plain">{{ categoryLabel(row.categoryCode) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="source" label="来源" width="140" />
@@ -156,6 +234,19 @@ onMounted(loadDocs)
           </template>
         </el-table-column>
       </el-table>
+
+      <div v-if="total > 0" class="pagination">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="[10, 20, 50]"
+          :total="total"
+          layout="total, sizes, prev, pager, next, jumper"
+          background
+          @current-change="loadDocs"
+          @size-change="handleSizeChange"
+        />
+      </div>
     </section>
   </div>
 </template>
@@ -224,22 +315,52 @@ onMounted(loadDocs)
 .toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 14px;
 }
 
 .search-input {
-  max-width: 280px;
+  width: 320px;
+  max-width: 100%;
 }
 
 .filter-select {
   width: 140px;
 }
 
+.engine-label {
+  padding: 4px 9px;
+  border-radius: 10px;
+  background: #ecfdf5;
+  color: #059669;
+  font-size: 12px;
+}
+
+.engine-label.fallback {
+  background: #fff7ed;
+  color: #d97706;
+}
+
 .toolbar-count {
   margin-left: auto;
   color: #8a94a6;
   font-size: 13px;
+}
+
+.document-cell :deep(mark) {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: #fef08a;
+  color: inherit;
+}
+
+.match-snippet {
+  margin: 6px 0 0;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: normal;
 }
 
 .title-cell {
@@ -265,5 +386,12 @@ onMounted(loadDocs)
 .muted {
   color: #b0b7c3;
   font-size: 13px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding: 16px 0 10px;
+  overflow-x: auto;
 }
 </style>
