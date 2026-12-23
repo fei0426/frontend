@@ -59,7 +59,7 @@ async function submit() {
     await createTodo({
       title: form.value.title.trim(),
       content: form.value.content.trim(),
-      // el-date-picker 的值是 "YYYY-MM-DD HH:mm:ss"，后端 LocalDateTime 可直接解析
+      // el-date-picker 的值是 "YYYY-MM-DDTHH:mm:ss"，与后端 LocalDateTime 的 ISO 格式一致
       dueTime: form.value.dueTime
     })
     ElMessage.success('已创建，到点会通过延迟队列提醒你')
@@ -194,7 +194,7 @@ onMounted(load)
           <el-date-picker
             v-model="form.dueTime"
             type="datetime"
-            value-format="YYYY-MM-DD HH:mm:ss"
+            value-format="YYYY-MM-DDTHH:mm:ss"
             placeholder="选一个时间，到点会提醒你"
             style="width: 100%"
           />
