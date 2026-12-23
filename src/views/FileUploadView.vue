@@ -8,6 +8,10 @@ import { calcBlobDigests } from '../utils/fileDigest'
 const CHUNK_SIZE = 5 * 1024 * 1024 // 建议分片大小 5MB，实际切分以 init 返回的 chunkSize 为准
 const CONCURRENCY = 3 // 同时上传 3 片
 const MAX_RETRY = 2 // 单个分片失败自动重试 2 次
+// 与后端 application.yml 中的限制保持一致，在选文件阶段就拦截超限请求
+const MAX_BIG_FILE_BYTES = 512 * 1024 * 1024
+const MAX_SMALL_FILE_BYTES = 50 * 1024 * 1024
+const MAX_SMALL_FILE_COUNT = 20
 
 function formatSize(bytes) {
   if (!bytes && bytes !== 0) return '-'
@@ -56,8 +60,16 @@ function resetBig() {
 async function pickBig(e) {
   const file = e.target.files[0] || null
   resetBig()
-  bigFile.value = file
   if (!file) return
+  if (file.size <= 0) {
+    ElMessage.error('文件内容为空，无法上传')
+    return
+  }
+  if (file.size > MAX_BIG_FILE_BYTES) {
+    ElMessage.error(`当前文件 ${formatSize(file.size)}，大文件上传单个文件不能超过 512 MB`)
+    return
+  }
+  bigFile.value = file
 
   const token = ++hashToken
   hashing.value = true
@@ -90,6 +102,9 @@ async function startUpload() {
   if (!fileMd5.value || !fileSha256.value) return ElMessage.warning('文件摘要尚未就绪')
 
   const file = bigFile.value
+  if (file.size > MAX_BIG_FILE_BYTES) {
+    return ElMessage.error('大文件上传单个文件不能超过 512 MB')
+  }
   // 一个分片就能装下的文件走小文件批量接口，字段名同样是 files
   if (file.size <= CHUNK_SIZE) return uploadBigAsSmall(file)
 
@@ -311,19 +326,64 @@ const smallProgress = ref(0)
 const smallResults = ref([])
 
 function pickSmall(e) {
-  smallFiles.value = Array.from(e.target.files || [])
-  smallResults.value = smallFiles.value.map((f) => ({
+  const selected = Array.from(e.target.files || [])
+  smallProgress.value = 0
+  if (!selected.length) {
+    smallFiles.value = []
+    smallResults.value = []
+    return
+  }
+
+  const tooLarge = selected.filter((file) => file.size > MAX_SMALL_FILE_BYTES)
+  if (selected.length > MAX_SMALL_FILE_COUNT) {
+    smallFiles.value = []
+    smallResults.value = selected.map((f) => ({
+      name: f.name,
+      size: f.size,
+      status: '校验失败',
+      message: `单批最多选择 ${MAX_SMALL_FILE_COUNT} 个文件`,
+      storageKey: ''
+    }))
+    e.target.value = ''
+    ElMessage.error(`小文件批量上传一次最多选择 ${MAX_SMALL_FILE_COUNT} 个文件`)
+    return
+  }
+
+  if (tooLarge.length) {
+    smallFiles.value = []
+    smallResults.value = selected.map((f) => ({
+      name: f.name,
+      size: f.size,
+      status: f.size > MAX_SMALL_FILE_BYTES ? '校验失败' : '待上传',
+      message: f.size > MAX_SMALL_FILE_BYTES
+        ? '超过小文件 50 MB 限制，请移除后重新选择'
+        : '请移除超限文件后重新选择',
+      storageKey: ''
+    }))
+    e.target.value = ''
+    ElMessage.error(`小文件批量上传单个文件不能超过 50 MB，当前有 ${tooLarge.length} 个文件超限`)
+    return
+  }
+
+  smallFiles.value = selected
+  smallResults.value = selected.map((f) => ({
     name: f.name,
     size: f.size,
     status: '待上传',
     message: '',
     storageKey: ''
   }))
-  smallProgress.value = 0
 }
 
 async function startSmall() {
   if (!smallFiles.value.length) return ElMessage.warning('请先选择文件')
+  if (smallFiles.value.length > MAX_SMALL_FILE_COUNT) {
+    return ElMessage.error(`小文件批量上传一次最多选择 ${MAX_SMALL_FILE_COUNT} 个文件`)
+  }
+  const oversized = smallFiles.value.find((file) => file.size > MAX_SMALL_FILE_BYTES)
+  if (oversized) {
+    return ElMessage.error(`${oversized.name} 超过小文件 50 MB 限制`)
+  }
   const list = smallFiles.value.slice()
 
   smallLoading.value = true
@@ -406,6 +466,9 @@ async function startSmall() {
       <h3>大文件分片上传</h3>
       <div v-if="!mergeResult">
         <input ref="bigFileInput" type="file" :disabled="uploading" @change="pickBig" />
+        <p style="margin: 6px 0 0; color: #999; font-size: 13px">
+          单个文件最大 512 MB，超过 5 MB 自动分片上传
+        </p>
         <p v-if="bigFile" style="margin: 8px 0; color: #666">
           {{ bigFile.name }} · {{ formatSize(bigFile.size) }} · 分
           {{ chunkTotal || Math.ceil(bigFile.size / CHUNK_SIZE) }} 片
@@ -471,6 +534,9 @@ async function startSmall() {
     <div class="panel">
       <h3>小文件批量上传</h3>
       <input type="file" multiple :disabled="smallLoading" @change="pickSmall" />
+      <p style="margin: 6px 0 0; color: #999; font-size: 13px">
+        单文件不超过 50 MB，单批最多 20 个文件
+      </p>
       <el-button
         type="primary"
         style="margin-top: 8px"
