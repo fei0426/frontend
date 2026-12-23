@@ -18,6 +18,9 @@ const keyword = ref('')
 const category = ref(null)
 const engine = ref('')
 const tookMillis = ref(0)
+// 深分页：page → 打开该页所需的 search_after 游标；跳页没有游标时退回 from/size
+const cursors = ref({})
+const usingCursor = ref(false)
 const downloadingId = ref(null)
 let searchTimer
 let requestSequence = 0
@@ -37,12 +40,15 @@ const engineText = computed(() => {
 async function loadDocs() {
   const sequence = ++requestSequence
   loading.value = true
+  const searchAfter = cursors.value[page.value]
+  usingCursor.value = Boolean(searchAfter)
   try {
     const data = await searchKnowledgeDocuments({
       keyword: keyword.value.trim(),
       category: category.value ?? undefined,
       page: page.value,
-      size: pageSize.value
+      size: pageSize.value,
+      searchAfter
     })
     if (sequence !== requestSequence) return
     docs.value = (data.records || []).map((hit) => ({
@@ -53,6 +59,11 @@ async function loadDocs() {
     total.value = Number(data.total || 0)
     engine.value = data.engine || ''
     tookMillis.value = Number(data.tookMillis || 0)
+    // 服务端给出下一页游标：用游标打开下一页，不再依赖 from 偏移，深翻页成本恒定
+    const next = data.nextSearchAfter
+    if (next) {
+      cursors.value = { ...cursors.value, [page.value + 1]: next }
+    }
   } catch (error) {
     if (sequence === requestSequence) {
       docs.value = []
@@ -69,12 +80,15 @@ watch([keyword, category], () => {
   window.clearTimeout(searchTimer)
   searchTimer = window.setTimeout(() => {
     page.value = 1
+    // 换了查询条件，旧游标全部作废（游标只在同一次查询内有效）
+    cursors.value = {}
     loadDocs()
   }, 300)
 })
 
 function handleSizeChange() {
   page.value = 1
+  cursors.value = {}
   loadDocs()
 }
 
@@ -179,6 +193,7 @@ onBeforeUnmount(() => {
         </el-select>
         <span v-if="engineText" class="engine-label" :class="{ fallback: engine === 'mysql' }">
           {{ engineText }}
+          <em v-if="usingCursor" class="deep-paging">· 深分页 search_after</em>
         </span>
         <span class="toolbar-count">共 {{ total }} 条</span>
       </div>
@@ -340,6 +355,11 @@ onBeforeUnmount(() => {
 .engine-label.fallback {
   background: #fff7ed;
   color: #d97706;
+}
+
+.deep-paging {
+  font-style: normal;
+  opacity: 0.75;
 }
 
 .toolbar-count {
