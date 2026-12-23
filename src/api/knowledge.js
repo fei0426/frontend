@@ -24,6 +24,10 @@ export function listKnowledgeDocuments(params = {}) {
   return request.get('/v1/knowledge/documents', { params }).then(unwrap)
 }
 
+export function searchKnowledgeDocuments(params = {}) {
+  return request.get('/v1/knowledge/search', { params }).then(unwrap)
+}
+
 export function getKnowledgeDocument(id) {
   return request.get(`/v1/knowledge/documents/${id}`).then(unwrap)
 }
